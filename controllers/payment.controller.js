@@ -6,6 +6,7 @@ const Cart = require("../models/Cart");
 const PriceList = require("../models/PriceList");
 const DeliveryQuote = require("../models/DeliveryQuote");
 const { notifyOrderPlaced } = require("../lib/util/notifyOrderPlaced");
+const { MIN_ORDER_SUBTOTAL } = require("../constant/orderRules");
 
 const SQUAD_SECRET_KEY = (process.env.SQUAD_SECRET_KEY || "").trim();
 const SQUAD_BASE_URL = (process.env.SQUAD_BASE_URL || "")
@@ -153,6 +154,15 @@ async function buildPendingOrder(customer_id, address, delivery_quote_id) {
   );
 
   const subservice = Math.round(subtotal * SERVICE_CHARGE_RATE);
+  if (subtotal < MIN_ORDER_SUBTOTAL) {
+    const shortBy = MIN_ORDER_SUBTOTAL - subtotal;
+    throw validationError(
+      `The minimum order is \u20A6${MIN_ORDER_SUBTOTAL.toLocaleString("en-NG")}. ` +
+        `Your items total \u20A6${subtotal.toLocaleString("en-NG")} \u2014 ` +
+        `please add \u20A6${shortBy.toLocaleString("en-NG")} more to continue.`,
+    );
+  }
+  
   const amount = Math.round(subtotal + deliveryFee + subservice);
 
   if (!Number.isFinite(amount) || amount <= 0) {

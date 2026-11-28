@@ -1,10 +1,121 @@
 const Categorie = require("../models/Categorie");
-const categoryData = require("../data/category");
 const Product = require("../models/Product");
+const categoryData = require("../data/category");
 
+/* ------------------------------------------------------------------ */
+/* Helpers                                                             */
+/* ------------------------------------------------------------------ */
+
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const cleanName = (value) => (typeof value === "string" ? value.trim() : "");
+
+// Trims, drops blanks and removes case-insensitive duplicates.
+function uniqueStrings(values) {
+  const seen = new Set();
+  const out = [];
+  for (const value of Array.isArray(values) ? values : []) {
+    const name = cleanName(value);
+    const key = name.toLowerCase();
+    if (name && !seen.has(key)) {
+      seen.add(key);
+      out.push(name);
+    }
+  }
+  return out;
+}
+
+// Accepts [{ name, subsubcategories: [] }] and returns a clean copy.
+function normalizeSubcategories(input) {
+  const seen = new Set();
+  const out = [];
+  for (const sub of Array.isArray(input) ? input : []) {
+    const name = cleanName(typeof sub === "string" ? sub : sub?.name);
+    const key = name.toLowerCase();
+    if (!name || seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      name,
+      subsubcategories: uniqueStrings(
+        typeof sub === "string" ? [] : sub.subsubcategories,
+      ),
+    });
+  }
+  return out;
+}
+
+// Shape the storefront and admin apps already consume.
+function toApi(doc) {
+  return {
+    _id: doc._id,
+    category: doc.name,
+    subcategories: (doc.subcategories || []).map((s) => ({
+      name: s.name,
+      subsubcategories: s.subsubcategories || [],
+    })),
+    isActive: doc.isActive !== false,
+    sortOrder: doc.sortOrder || 0,
+  };
+}
+
+const SORT = { sortOrder: 1, createdAt: 1 };
+
+let seedPromise = null;
+function ensureSeeded() {
+  if (!seedPromise) {
+    seedPromise = (async () => {
+      if ((await Categorie.estimatedDocumentCount()) > 0) return;
+      const docs = categoryData.agriculturalCategories.map((c, index) => ({
+        name: c.category,
+        subcategories: normalizeSubcategories(c.subcategories),
+        isActive: true,
+        sortOrder: index,
+      }));
+      try {
+        await Categorie.insertMany(docs, { ordered: false });
+      } catch (error) {
+        // Another instance seeded at the same moment: that's fine.
+        if (error?.code !== 11000 && !error?.writeErrors) throw error;
+      }
+    })().catch((error) => {
+      seedPromise = null; // retry on the next request
+      throw error;
+    });
+  }
+  return seedPromise;
+}
+
+async function nameTaken(name, exceptId) {
+  const filter = { name: new RegExp(`^${escapeRegex(name)}$`, "i") };
+  if (exceptId) filter._id = { $ne: exceptId };
+  return Boolean(await Categorie.exists(filter));
+}
+
+/* ------------------------------------------------------------------ */
+/* Public                                                              */
+/* ------------------------------------------------------------------ */
+
+// Storefront: only the categories the admin has switched on.
 module.exports.getCategories = async (req, res, next) => {
   try {
-    res.status(200).send(categoryData);
+    await ensureSeeded();
+    const docs = await Categorie.find({ isActive: { $ne: false } }).sort(SORT);
+    res.status(200).send({ agriculturalCategories: docs.map(toApi) });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/* ------------------------------------------------------------------ */
+/* Admin                                                               */
+/* ------------------------------------------------------------------ */
+
+// Every category, including hidden ones.
+module.exports.getAllCategories = async (req, res, next) => {
+  try {
+    await ensureSeeded();
+    const docs = await Categorie.find().sort(SORT);
+    res.status(200).send({ agriculturalCategories: docs.map(toApi) });
   } catch (error) {
     next(error);
   }
@@ -12,84 +123,157 @@ module.exports.getCategories = async (req, res, next) => {
 
 module.exports.addCategorie = async (req, res, next) => {
   try {
-    if (req.body.cat) {
-      await Categorie.create({
-        name: req.body.cat,
-      })
-        .then((data) => res.status(201).send({ data }))
-        .catch((error) => res.status(400).send({ error }));
-    } else {
-      return;
+    await ensureSeeded();
+    // `cat` is the field name the original endpoint used.
+    const name = cleanName(req.body.name ?? req.body.cat);
+    if (!name) {
+      return res.status(422).send({ message: "A category name is required." });
     }
+    if (await nameTaken(name)) {
+      return res
+        .status(409)
+        .send({ message: `The category "${name}" already exists.` });
+    }
+
+    const last = await Categorie.findOne().sort({ sortOrder: -1 });
+    const data = await Categorie.create({
+      name,
+      subcategories: normalizeSubcategories(req.body.subcategories),
+      isActive: req.body.isActive !== false,
+      sortOrder: (last?.sortOrder ?? -1) + 1,
+    });
+    res.status(201).send({ data: toApi(data) });
   } catch (error) {
+    if (error?.code === 11000) {
+      return res.status(409).send({ message: "That category already exists." });
+    }
+    next(error);
+  }
+};
+
+module.exports.updateCategorie = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const category = await Categorie.findById(id);
+    if (!category) {
+      return res.status(404).send({ message: "Category not found." });
+    }
+
+    const previousName = category.name;
+
+    if (req.body.name !== undefined) {
+      const name = cleanName(req.body.name);
+      if (!name) {
+        return res
+          .status(422)
+          .send({ message: "A category name is required." });
+      }
+      if (await nameTaken(name, category._id)) {
+        return res
+          .status(409)
+          .send({ message: `The category "${name}" already exists.` });
+      }
+      category.name = name;
+    }
+    if (req.body.subcategories !== undefined) {
+      category.subcategories = normalizeSubcategories(req.body.subcategories);
+    }
+    if (typeof req.body.isActive === "boolean") {
+      category.isActive = req.body.isActive;
+    }
+    if (Number.isFinite(req.body.sortOrder)) {
+      category.sortOrder = req.body.sortOrder;
+    }
+
+    await category.save();
+
+    // Products reference their category by name, so keep them in step.
+    if (category.name !== previousName) {
+      await Product.updateMany(
+        { product_cat: previousName },
+        { $set: { product_cat: category.name } },
+      );
+    }
+
+    res.status(200).send({ data: toApi(category) });
+  } catch (error) {
+    if (error?.code === 11000) {
+      return res.status(409).send({ message: "That category already exists." });
+    }
     next(error);
   }
 };
 
 module.exports.removeCategorie = async (req, res, next) => {
   try {
-    const { id } = req.body;
-    if (req.body.id) {
-      await Categorie.findByIdAndDelete(id)
-        .then((data) => res.status(200).send({ data }))
-        .catch((error) => res.status(400).send({ error }));
-    } else {
-      return;
+    // Supports DELETE /delete/:id and the original DELETE /delete { id }.
+    const id = req.params.id || req.body?.id;
+    if (!id) {
+      return res.status(422).send({ message: "A category id is required." });
     }
+    const category = await Categorie.findById(id);
+    if (!category) {
+      return res.status(404).send({ message: "Category not found." });
+    }
+
+    const inUse = await Product.countDocuments({ product_cat: category.name });
+    if (inUse > 0) {
+      return res.status(409).send({
+        message:
+          `${inUse} product${inUse === 1 ? " is" : "s are"} still in "${category.name}". ` +
+          "Move them to another category first, or hide this category instead.",
+      });
+    }
+
+    await category.deleteOne();
+    res.status(200).send({ data: toApi(category) });
   } catch (error) {
     next(error);
   }
 };
 
+/* ------------------------------------------------------------------ */
+/* Products by category                                                */
+/* ------------------------------------------------------------------ */
+
 module.exports.getByQuery = async (req, res, next) => {
   try {
     const { cat, subcat, subsubcat } = req.query;
-    // Find the main category
-    const category = categoryData.agriculturalCategories.find(
-      (item) => item.category.toLowerCase() === cat.toLowerCase()
-    );
+    if (!cat) {
+      return res.status(422).send({ error: "A category is required" });
+    }
+
+    const category = await Categorie.findOne({
+      name: new RegExp(`^${escapeRegex(String(cat))}$`, "i"),
+      isActive: { $ne: false },
+    });
     if (!category) {
       return res.status(404).send({ error: "Category not found" });
     }
-    // Check for subcategories
+
+    const filter = { product_cat: category.name };
+
     if (subcat) {
       const subcategory = category.subcategories.find(
-        (item) => item.name.toLowerCase() === subcat.toLowerCase()
+        (item) => item.name.toLowerCase() === String(subcat).toLowerCase(),
       );
-
       if (!subcategory) {
         return res.status(404).send({ error: "Subcategory not found" });
       }
+      filter.product_sub_cat = subcategory.name;
 
-     
       if (subsubcat) {
         const subsubcategory = subcategory.subsubcategories.find(
-          (item) => item.toLowerCase() === subsubcat.toLowerCase()
+          (item) => item.toLowerCase() === String(subsubcat).toLowerCase(),
         );
-
         if (!subsubcategory) {
           return res.status(404).send({ error: "Subsubcategory not found" });
         }
-
-        const products = await Product.find({
-          product_cat: cat,
-          product_sub_cat: subcat,
-          product_sub_sub_cat: subsubcategory,
-        });
-
-        return res.status(200).send(products);
+        filter.product_sub_sub_cat = subsubcategory;
       }
-
-      const products = await Product.find({
-        product_cat: cat,
-        product_sub_cat: subcat,
-      });
-
-      return res.status(200).send(products);
     }
 
-    const products = await Product.find({ product_cat: cat });
-    return res.status(200).send(products);
+    return res.status(200).send(await Product.find(filter));
   } catch (error) {
     next(error);
   }

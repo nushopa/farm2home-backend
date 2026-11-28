@@ -1,9 +1,17 @@
 const { Router } = require("express");
 const {
   addCategorie,
+  updateCategorie,
   removeCategorie,
   getCategories,
+  getAllCategories,
 } = require("../controllers/categorie.controller");
+const { authMiddleware } = require("../middleware/authMiddleware");
+const requireRole = require("../middleware/requireRole");
+const ROLES = require("../constant/roles");
+
+// Everything that changes categories (or shows hidden ones) is admin-only.
+const adminOnly = [authMiddleware, requireRole(ROLES.ADMIN)];
 
 const CategorieRouter = Router();
 
@@ -32,7 +40,7 @@ const CategorieRouter = Router();
  *     responses:
  *       201: { description: Category created }
  */
-CategorieRouter.post("/add", addCategorie);
+CategorieRouter.post("/add", ...adminOnly, addCategorie);
 
 /**
  * @swagger
@@ -63,6 +71,40 @@ CategorieRouter.get("/get", getCategories);
  *     responses:
  *       200: { description: Category deleted }
  */
-CategorieRouter.delete("/delete", removeCategorie);
+CategorieRouter.delete("/delete", ...adminOnly, removeCategorie);
+CategorieRouter.delete("/delete/:id", ...adminOnly, removeCategorie);
+
+/**
+ * @swagger
+ * /category/admin/all:
+ *   get:
+ *     summary: Admin - every category, including hidden ones
+ *     tags: [Categories]
+ *     responses:
+ *       200: { description: All categories }
+ */
+CategorieRouter.get("/admin/all", ...adminOnly, getAllCategories);
+
+/**
+ * @swagger
+ * /category/update/{id}:
+ *   put:
+ *     summary: Admin - rename, edit sub-categories, show or hide a category
+ *     tags: [Categories]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               name: { type: string }
+ *               isActive: { type: boolean }
+ *               subcategories: { type: array, items: { type: object } }
+ *     responses:
+ *       200: { description: Category updated }
+ */
+CategorieRouter.put("/update/:id", ...adminOnly, updateCategorie);
 
 module.exports = CategorieRouter;
