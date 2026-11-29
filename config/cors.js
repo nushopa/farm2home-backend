@@ -1,16 +1,39 @@
 const cors = require("cors");
 
+// Env values may hold a trailing slash or a comma-separated list; browsers
+// never send either in the Origin header, so normalise before comparing.
+const fromEnv = (value) =>
+  String(value || "")
+    .split(",")
+    .map((v) => v.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+
+// Allow both the bare and the "www." form of a host, so admin.nushopa.com and
+// www.admin.nushopa.com both work.
+const withWww = (origin) => {
+  const m = origin.match(/^(https?:\/\/)(www\.)?(.+)$/);
+  return m ? [`${m[1]}${m[3]}`, `${m[1]}www.${m[3]}`] : [origin];
+};
+
 const allowedOrigins = [
-  "https://nushopa.com",
-  "https://www.nushopa.com",
-  "https://www.rep.nushopa.com",
-  process.env.R_URL || 'https://www.rep.nushopa.com',
-  process.env.ADMIN_URL || "https://admin.nushopa.com",
-  process.env.D_URL || "https://rider.nushopa.com",
+  ...new Set(
+    [
+      "https://nushopa.com",
+      "https://rep.nushopa.com",
+      "https://admin.nushopa.com",
+      "https://rider.nushopa.com",
+      ...fromEnv(process.env.R_URL),
+      ...fromEnv(process.env.ADMIN_URL),
+      ...fromEnv(process.env.D_URL),
+      ...fromEnv(process.env.EXTRA_ORIGINS),
+    ].flatMap(withWww),
+  ),
   "http://localhost:5173",
   "http://localhost:5174",
   "http://localhost:5175",
-].filter(Boolean);
+  "http://localhost:4173",
+  "http://127.0.0.1:4173",
+];
 
 // Log once at startup so it's visible in Render's deploy logs
 console.log("🌐 CORS allowed origins:", allowedOrigins);
