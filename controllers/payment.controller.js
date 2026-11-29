@@ -7,6 +7,7 @@ const PriceList = require("../models/PriceList");
 const DeliveryQuote = require("../models/DeliveryQuote");
 const { notifyOrderPlaced } = require("../lib/util/notifyOrderPlaced");
 const { MIN_ORDER_SUBTOTAL } = require("../constant/orderRules");
+const { assertStoreOpen } = require("../lib/util/storeStatus");
 
 const SQUAD_SECRET_KEY = (process.env.SQUAD_SECRET_KEY || "").trim();
 const SQUAD_BASE_URL = (process.env.SQUAD_BASE_URL || "")
@@ -101,6 +102,11 @@ function validationError(message, status = 422) {
 /* ------------------------------------------------------------------ */
 
 async function buildPendingOrder(customer_id, address, delivery_quote_id) {
+  // Market closed by an admin: no new payment may be started.
+  // (Payments already in flight are still fulfilled in fulfillOrder — the
+  // customer has paid, so that path deliberately skips this check.)
+  await assertStoreOpen();
+
   let orderAddress = address;
   let deliveryMode = "standard";
   let deliveryFee;
@@ -145,6 +151,17 @@ async function buildPendingOrder(customer_id, address, delivery_quote_id) {
   if (cartItems.some((item) => !item.product_id)) {
     throw validationError(
       "A product in your cart is no longer available. Please review your cart.",
+    );
+  }
+
+  // A product an admin has disabled can't be ordered, even if it was added
+  // to the cart earlier.
+  const disabledItem = cartItems.find((item) => item.product_id.is_disabled);
+  if (disabledItem) {
+    throw validationError(
+      `${disabledItem.product_id.product_name} is currently unavailable for ordering. ` +
+        "Please remove it from your cart to continue.",
+      400,
     );
   }
 
@@ -288,7 +305,10 @@ async function initializeTransaction(req, res) {
     }
 
     if (error.isValidation) {
-      return res.status(error.status || 400).send({ message: error.message });
+      return res.status(error.status || 400).send({
+        message: error.message,
+        ...(error.code ? { code: error.code } : {}),
+      });
     }
 
     console.error("initializeTransaction error:", {

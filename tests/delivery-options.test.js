@@ -9,6 +9,10 @@ jest.mock("../models/DeliveryProviderConfig", () => ({
   findOneAndUpdate: jest.fn(),
 }));
 jest.mock("../models/PriceList", () => ({ findOne: jest.fn() }));
+jest.mock("../models/StoreSetting", () => ({
+  // No settings document = market open (the default).
+  findOne: jest.fn(() => ({ lean: jest.fn().mockResolvedValue(null) })),
+}));
 
 const axios = require("axios");
 const DeliveryQuote = require("../models/DeliveryQuote");

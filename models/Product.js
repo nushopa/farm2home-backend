@@ -57,6 +57,12 @@ const ProductSchema = new Schema(
      type: Boolean,
      default: false,
     },
+    // Admin switch: when true the product stays visible but customers
+    // cannot add it to a cart or order it.
+    is_disabled: {
+      type: Boolean,
+      default: false,
+    },
   },
   { timestamps: true }
 );

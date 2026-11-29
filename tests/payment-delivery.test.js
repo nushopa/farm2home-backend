@@ -25,6 +25,10 @@ jest.mock("../models/PendingOrder", () => ({ create: jest.fn() }));
 jest.mock("../models/Cart", () => ({ find: jest.fn() }));
 jest.mock("../models/PriceList", () => ({ findOne: jest.fn() }));
 jest.mock("../models/DeliveryQuote", () => ({ findOne: jest.fn() }));
+jest.mock("../models/StoreSetting", () => ({
+  // No settings document = market open (the default).
+  findOne: jest.fn(() => ({ lean: jest.fn().mockResolvedValue(null) })),
+}));
 
 const axios = require("axios");
 const PendingOrder = require("../models/PendingOrder");
@@ -44,7 +48,7 @@ describe("initializeTransaction delivery quote", () => {
     Cart.find.mockReturnValue({
       populate: jest.fn().mockResolvedValue([
         {
-          product_id: { _id: "product-1", product_price: 1000 },
+          product_id: { _id: "product-1", product_price: 2600 },
           product_quatity: 2,
         },
       ]),
@@ -81,11 +85,11 @@ describe("initializeTransaction delivery quote", () => {
       expect.objectContaining({
         delivery_mode: "fast",
         delivery_fee: 1250,
-        amount: 3550,
+        amount: 7230,
       }),
     );
     expect(res.send).toHaveBeenCalledWith(
-      expect.objectContaining({ amount: 3550 }),
+      expect.objectContaining({ amount: 7230 }),
     );
   });
 });

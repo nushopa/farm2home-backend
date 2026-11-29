@@ -32,4 +32,8 @@ const corsOptions = {
   optionsSuccessStatus: 200,
 };
 
-module.exports = cors(corsOptions);
+const corsMiddleware = cors(corsOptions);
+// socket.io (server.js) reuses the same allow-list.
+corsMiddleware.allowedOrigins = allowedOrigins;
+
+module.exports = corsMiddleware;

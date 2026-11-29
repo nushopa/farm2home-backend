@@ -1,3 +1,4 @@
+const mongoose = require("mongoose");
 const Notification = require("../models/Notification");
 const Customer = require("../models/Customer");
 const { sendPushNotification } = require("../lib/util/sendPush");
@@ -6,6 +7,7 @@ const {
   emailAllUsers,
 } = require("../lib/util/deliverNotification");
 const { getOptionalUser } = require("../lib/util/optionalAuth");
+const { adminFeedFilter } = require("../lib/util/adminNotifications");
 
 const MARKET_REP_ROLE = 6000;
 
@@ -22,6 +24,82 @@ const getAllNotifications = async (req, res) => {
   } catch (error) {
     console.error("Error fetching notifications:", error);
     return res.status(500).send({ message: "Error fetching notifications" });
+  }
+};
+
+// ---------------------------------------------------------------------
+// Admin dashboard feed (admin-only, see routes/notification.route.js)
+// ---------------------------------------------------------------------
+const MAX_ADMIN_FEED = 200;
+
+const unreadAdminCount = (adminId) =>
+  Notification.countDocuments({
+    $and: [adminFeedFilter(adminId), { read_by: { $ne: adminId } }],
+  });
+
+const getAdminNotifications = async (req, res) => {
+  try {
+    const adminId = req.userId;
+    const limit = Math.min(
+      Math.max(parseInt(req.query.limit, 10) || 100, 1),
+      MAX_ADMIN_FEED,
+    );
+
+    const [docs, unreadCount] = await Promise.all([
+      Notification.find(adminFeedFilter(adminId))
+        .sort({ createdAt: -1 })
+        .limit(limit)
+        .lean(),
+      unreadAdminCount(adminId),
+    ]);
+
+    const notifications = docs.map(({ read_by, ...n }) => ({
+      ...n,
+      read: (read_by || []).some((id) => String(id) === String(adminId)),
+    }));
+
+    return res.status(200).send({ notifications, unreadCount });
+  } catch (error) {
+    console.error("Error fetching admin notifications:", error);
+    return res.status(500).send({ message: "Error fetching notifications" });
+  }
+};
+
+const markAdminNotificationRead = async (req, res) => {
+  try {
+    const adminId = req.userId;
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(404).send({ message: "Notification not found" });
+    }
+
+    const updated = await Notification.findOneAndUpdate(
+      { $and: [{ _id: id }, adminFeedFilter(adminId)] },
+      { $addToSet: { read_by: adminId } },
+    );
+    if (!updated) {
+      return res.status(404).send({ message: "Notification not found" });
+    }
+    return res
+      .status(200)
+      .send({ success: true, unreadCount: await unreadAdminCount(adminId) });
+  } catch (error) {
+    console.error("Error marking admin notification read:", error);
+    return res.status(500).send({ message: "Could not update the notification" });
+  }
+};
+
+const markAllAdminNotificationsRead = async (req, res) => {
+  try {
+    const adminId = req.userId;
+    await Notification.updateMany(
+      { $and: [adminFeedFilter(adminId), { read_by: { $ne: adminId } }] },
+      { $addToSet: { read_by: adminId } },
+    );
+    return res.status(200).send({ success: true, unreadCount: 0 });
+  } catch (error) {
+    console.error("Error marking all admin notifications read:", error);
+    return res.status(500).send({ message: "Could not update notifications" });
   }
 };
 
@@ -271,6 +349,9 @@ const deleteNotification = async (req, res) => {
 };
 
 module.exports = {
+  getAdminNotifications,
+  markAdminNotificationRead,
+  markAllAdminNotificationsRead,
   getAllNotifications,
   getCustomerNotifications,
   getMarketRepNotifications,

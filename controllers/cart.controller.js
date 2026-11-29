@@ -1,5 +1,10 @@
 const Cart = require("../models/Cart");
 const Product = require("../models/Product");
+const {
+  getStoreStatus,
+  sendStoreClosed,
+  productDisabledMessage,
+} = require("../lib/util/storeStatus");
 
 module.exports.addToCart = async (req, res, next) => {
   try {
@@ -10,10 +15,20 @@ module.exports.addToCart = async (req, res, next) => {
         .status(400)
         .send({ message: "Customer or product ID is required" });
 
+    // Market closed by an admin: nothing can be added to a cart.
+    const store = await getStoreStatus();
+    if (!store.is_open) return sendStoreClosed(res, store.message);
+
     // Block out-of-stock products from being added at all
     const product = await Product.findById(product_id);
     if (!product) {
       return res.status(404).send({ message: "Product not found" });
+    }
+    if (product.is_disabled) {
+      return res.status(400).send({
+        code: "PRODUCT_DISABLED",
+        message: productDisabledMessage(product),
+      });
     }
     if (product.out_of_stock) {
       return res
@@ -60,6 +75,14 @@ module.exports.addToQuatity = async (req, res, next) => {
     const cart = await Cart.findById(req.body.id).populate("product_id");
 
     if (cart) {
+      const store = await getStoreStatus();
+      if (!store.is_open) return sendStoreClosed(res, store.message);
+      if (cart.product_id?.is_disabled) {
+        return res.status(400).send({
+          code: "PRODUCT_DISABLED",
+          message: productDisabledMessage(cart.product_id),
+        });
+      }
       // Guard against incrementing quantity on a product that went
       // out of stock while it was already sitting in the cart.
       if (cart.product_id?.out_of_stock) {

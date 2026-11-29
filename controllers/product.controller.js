@@ -1,5 +1,7 @@
 const Product = require("../models/Product");
 const Cart = require("../models/Cart");
+const Advert = require("../models/Advert");
+const IngredientList = require("../models/IngredientList");
 const {
   notifyAdminAction,
   notifyCustomerAudience,
@@ -70,6 +72,7 @@ module.exports.addProduct = async (io, req, res, next) => {
       product_image,
       product_cost_price,
       out_of_stock,
+      is_disabled,
     } = req.body;
 
     if (
@@ -96,6 +99,7 @@ module.exports.addProduct = async (io, req, res, next) => {
       product_total,
       product_cost_price,
       out_of_stock: out_of_stock ?? false,
+      is_disabled: is_disabled ?? false,
     });
 
     const notificationPayload = {
@@ -130,6 +134,10 @@ module.exports.removeProduct = async (req, res, next) => {
     const { id } = req.params;
     // find product in the cart and delete it
     await Cart.find({ product_id: id }).deleteMany();
+    // An advert pointing at this product must not link to a dead page.
+    await Advert.updateMany({ product_id: id }, { $set: { product_id: null } });
+    // ...and a deleted product must not linger in ingredient lists.
+    await IngredientList.updateMany({}, { $pull: { items: { product_id: id } } });
     // find the product by ID and delete
     await Product.findByIdAndDelete(id)
       .then((data) => res.status(200).send({ message: "deleted a product" }))
@@ -181,6 +189,41 @@ module.exports.toggleStock = async (req, res, next) => {
     }
 
     res.status(200).send({ data: updatedProduct });
+  } catch (error) {
+    console.error(error);
+    res.status(500).send({ message: "An unknown error occurred." });
+  }
+};
+
+// Admin switch: stop (or resume) customers from ordering one product.
+// Unlike out_of_stock this is a manual "pause ordering" control and is not
+// touched by inventory changes.
+module.exports.toggleDisabled = async (req, res, next) => {
+  try {
+    const { id, is_disabled } = req.body;
+
+    if (!id || typeof is_disabled !== "boolean") {
+      return res
+        .status(400)
+        .send({ message: "id and a boolean is_disabled are required." });
+    }
+
+    const updatedProduct = await Product.findByIdAndUpdate(
+      id,
+      { $set: { is_disabled } },
+      { new: true },
+    );
+
+    if (!updatedProduct) {
+      return res.status(404).send({ message: "Product not found." });
+    }
+
+    res.status(200).send({
+      message: is_disabled
+        ? "Product disabled. Customers can no longer order it."
+        : "Product enabled. Customers can order it again.",
+      data: updatedProduct,
+    });
   } catch (error) {
     console.error(error);
     res.status(500).send({ message: "An unknown error occurred." });

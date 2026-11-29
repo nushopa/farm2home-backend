@@ -1,3 +1,4 @@
+const { emitAdminNotification } = require("../lib/util/adminNotifications");
 const Contact = require("../models/Contact");
 const Notification = require("../models/Notification");
 const { emailRole } = require("../lib/util/deliverNotification");
@@ -23,9 +24,8 @@ async function sendMessage(io, req, res, next) {
       title: notification.title,
       message: `${fullname} (${email}) sent a support message: ${message}`,
     });
-    // Emit notifications to all connected clients
-    const notifications = await Notification.find();
-    io.emit("notification", notifications);
+    // Tell the signed-in admins (only the new notification, not the whole table)
+    emitAdminNotification(io, notification);
 
     if (saved) return res.status(200).send({ message: "Message sent!" });
     else return res.status(400).send({ message: "Unable to send message!" });

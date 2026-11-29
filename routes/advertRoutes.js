@@ -6,6 +6,12 @@ const {
   deleteAdvert
 } = require("../controllers/advert.controller");
 const upload = require("../middleware/upload");
+const { authMiddleware } = require("../middleware/authMiddleware");
+const requireRole = require("../middleware/requireRole");
+const ROLES = require("../constant/roles");
+
+// Anyone can read adverts (storefront); only admins may change them.
+const adminOnly = [authMiddleware, requireRole(ROLES.ADMIN)];
 
 /**
  * @swagger
@@ -33,17 +39,23 @@ const AdvertRoute = (io) => {
    *             properties:
    *               file: { type: string, format: binary }
    *               title: { type: string }
+   *               type: { type: string, enum: [normal, promotion], description: "promotion = popup ad (needs product_id)" }
+   *               product_id: { type: string, description: "Required for promotions: the product the popup opens" }
    *     responses:
    *       200: { description: Advert uploaded successfully }
    *       400: { description: Image file or title is required }
    *       500: { description: Error uploading to Cloudinary }
    *   get:
-   *     summary: List all adverts
+   *     summary: List adverts (optionally only one type)
    *     tags: [Adverts]
+   *     parameters:
+   *       - in: query
+   *         name: type
+   *         schema: { type: string, enum: [normal, promotion] }
    *     responses:
    *       200: { description: All adverts, most recent first }
    */
-  router.post("/", upload.single("file"), (req, res, next) => uploadAdvert(io, req, res, next));
+  router.post("/", ...adminOnly, upload.single("file"), (req, res, next) => uploadAdvert(io, req, res, next));
   router.get("/", getAdverts);
 
   /**
@@ -65,6 +77,8 @@ const AdvertRoute = (io) => {
    *             properties:
    *               title: { type: string }
    *               file: { type: string, format: binary }
+   *               type: { type: string, enum: [normal, promotion] }
+   *               product_id: { type: string, description: "Product the promotion opens" }
    *     responses:
    *       200: { description: Advert updated successfully }
    *       404: { description: Advert not found }
@@ -81,8 +95,8 @@ const AdvertRoute = (io) => {
    *       200: { description: Advert deleted successfully }
    *       404: { description: Advert not found }
    */
-  router.put("/:id", upload.single("file"), editAdvert);
-  router.delete("/:id", deleteAdvert);
+  router.put("/:id", ...adminOnly, upload.single("file"), editAdvert);
+  router.delete("/:id", ...adminOnly, deleteAdvert);
 
   return router;
 };

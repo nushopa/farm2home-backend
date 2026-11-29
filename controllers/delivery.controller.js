@@ -2,6 +2,7 @@ const axios = require("axios");
 const DeliveryQuote = require("../models/DeliveryQuote");
 const DeliveryProviderConfig = require("../models/DeliveryProviderConfig");
 const PriceList = require("../models/PriceList");
+const { getStoreStatus, sendStoreClosed } = require("../lib/util/storeStatus");
 
 const QUOTE_LIFETIME_MS = 15 * 60 * 1000;
 const ALLOWED_METHODS = ["POST", "GET"];
@@ -104,6 +105,9 @@ async function getDeliveryOptions(req, res, next) {
   }
 
   try {
+    const store = await getStoreStatus();
+    if (!store.is_open) return sendStoreClosed(res, store.message);
+
     const cityPrice = await PriceList.findOne({ city });
     if (!cityPrice || !Number.isFinite(cityPrice.estimatePrice)) {
       return res.status(422).send({

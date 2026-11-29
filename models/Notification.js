@@ -46,6 +46,9 @@ const NotificationSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    // Admin dashboard read-state. Per admin, so one admin reading a shared
+    // notification (new signup, newsletter...) doesn't hide it from the others.
+    read_by: [{ type: mongoose.Schema.Types.ObjectId }],
     metadata: { type: Object, default: {} },
   },
   { timestamps: true }

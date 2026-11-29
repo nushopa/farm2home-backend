@@ -1,3 +1,4 @@
+const { emitAdminNotification } = require("../../lib/util/adminNotifications");
 const jwt = require("jsonwebtoken");
 const Notification = require("../../models/Notification");
 const {
@@ -44,7 +45,7 @@ async function createDistributorNotification(io, distributor) {
         message: `${fullName} created an account.`,
       });
 
-      io.emit("notification", notification);
+      emitAdminNotification(io, notification);
     })(),
     sendWelcomeEmail("marketrep", {
       email: distributor.email,

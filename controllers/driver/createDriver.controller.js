@@ -1,3 +1,4 @@
+const { emitAdminNotification } = require("../../lib/util/adminNotifications");
 const bcrypt = require("bcrypt");
 const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
@@ -216,15 +217,14 @@ async function createDriverAccount(io, req, res, next) {
 
     await PendingDriver.deleteOne({ email });
 
-    await Notification.create({
+    const driverNotification = await Notification.create({
       category: "driver",
       title: "A new driver created an account",
       full_name: `${firstName} ${lastName}`,
       message: `${firstName} ${lastName} created an account!`,
     });
 
-    const notifications = await Notification.find();
-    io.emit("notification", notifications);
+    emitAdminNotification(io, driverNotification);
     await notifyDriverOnboarded(io, newDriver);
 
     const token = jwt.sign(
@@ -362,15 +362,14 @@ async function createOauthDriverAccount(io, req, res, next) {
 
     await PendingDriver.deleteOne({ email });
 
-    await Notification.create({
+    const driverNotification = await Notification.create({
       category: "driver",
       title: "A new driver created an account",
       full_name: `${newDriver.firstName} ${newDriver.lastName}`,
       message: `${newDriver.firstName} ${newDriver.lastName} created an account!`,
     });
 
-    const notifications = await Notification.find();
-    io.emit("notification", notifications);
+    emitAdminNotification(io, driverNotification);
     await notifyDriverOnboarded(io, newDriver);
 
     const token = jwt.sign(

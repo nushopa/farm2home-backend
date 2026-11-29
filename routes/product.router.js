@@ -6,8 +6,12 @@ const {
   removeProduct,
   updateProduct,
   toggleStock,
+  toggleDisabled,
   getProductCount,
 } = require("../controllers/product.controller");
+const { authMiddleware } = require("../middleware/authMiddleware");
+const requireRole = require("../middleware/requireRole");
+const ROLES = require("../constant/roles");
 
 /**
  * @swagger
@@ -109,6 +113,36 @@ const ProductRouter = (io) => {
    *       404: { description: Product not found }
    */
   router.patch("/stock", toggleStock);
+
+  /**
+   * @swagger
+   * /product/disable:
+   *   patch:
+   *     summary: Disable / re-enable ordering for one product (admin only)
+   *     tags: [Products]
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             type: object
+   *             required: [id, is_disabled]
+   *             properties:
+   *               id: { type: string }
+   *               is_disabled: { type: boolean }
+   *     responses:
+   *       200: { description: Product updated }
+   *       400: { description: id and a boolean is_disabled are required }
+   *       401: { description: Not signed in }
+   *       403: { description: Admin access required }
+   *       404: { description: Product not found }
+   */
+  router.patch(
+    "/disable",
+    authMiddleware,
+    requireRole(ROLES.ADMIN),
+    toggleDisabled,
+  );
 
   /**
    * @swagger

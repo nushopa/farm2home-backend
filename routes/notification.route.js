@@ -1,5 +1,11 @@
 const { Router } = require("express");
+const { authMiddleware } = require("../middleware/authMiddleware");
+const requireRole = require("../middleware/requireRole");
+const ROLES = require("../constant/roles");
 const {
+  getAdminNotifications,
+  markAdminNotificationRead,
+  markAllAdminNotificationsRead,
   getAllNotifications,
   getCustomerNotifications,
   getMarketRepNotifications,
@@ -27,6 +33,38 @@ const NotificationRouter = () => {
    *     tags: [Notifications]
    */
   router.get("/", getAllNotifications);
+
+  /**
+   * @swagger
+   * /notification/admin:
+   *   get:
+   *     summary: Admin dashboard feed with per-admin read state (admin only)
+   *     tags: [Notifications]
+   *     responses:
+   *       200: { description: "{ notifications: [...], unreadCount }" }
+   * /notification/admin/read-all:
+   *   patch:
+   *     summary: Mark every admin notification read for the signed-in admin
+   *     tags: [Notifications]
+   *     responses:
+   *       200: { description: "{ success, unreadCount: 0 }" }
+   * /notification/admin/{id}/read:
+   *   patch:
+   *     summary: Mark one admin notification read for the signed-in admin
+   *     tags: [Notifications]
+   *     parameters:
+   *       - in: path
+   *         name: id
+   *         required: true
+   *         schema: { type: string }
+   *     responses:
+   *       200: { description: "{ success, unreadCount }" }
+   *       404: { description: Notification not found }
+   */
+  const adminOnly = [authMiddleware, requireRole(ROLES.ADMIN)];
+  router.get("/admin", ...adminOnly, getAdminNotifications);
+  router.patch("/admin/read-all", ...adminOnly, markAllAdminNotificationsRead);
+  router.patch("/admin/:id/read", ...adminOnly, markAdminNotificationRead);
 
   /**
    * @swagger

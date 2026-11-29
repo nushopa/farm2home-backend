@@ -9,6 +9,11 @@ const { sendOrderAssignedEmail } = require("../lib/sendAssignmentEmail");
 const { notifyAdminAction, notifyUser } = require("../lib/util/deliverNotification");
 const { notifyOrderPlaced } = require("../lib/util/notifyOrderPlaced");
 const Driver = require("../models/Driver");
+const {
+  getStoreStatus,
+  sendStoreClosed,
+  productDisabledMessage,
+} = require("../lib/util/storeStatus");
 
 async function addOrder(io, req, res, next) {
   const {
@@ -33,6 +38,9 @@ async function addOrder(io, req, res, next) {
   }
 
   try {
+    const store = await getStoreStatus();
+    if (!store.is_open) return sendStoreClosed(res, store.message);
+
     const productMap = new Map();
 
     for (const item of products) {
@@ -43,6 +51,12 @@ async function addOrder(io, req, res, next) {
           .send({
             message: `Product with ID ${item.product_id._id} not found.`,
           });
+      }
+      if (product.is_disabled) {
+        return res.status(400).send({
+          code: "PRODUCT_DISABLED",
+          message: productDisabledMessage(product),
+        });
       }
       if (product.out_of_stock) {
         return res.status(400).send({

@@ -71,12 +71,18 @@ const Order = require("./models/Order");
 // NOTE: getAllNotifications is no longer needed here — it used to be
 // imported but was never actually called in this file.
 
+// Same origins as the REST API, with credentials so the admin dashboard's
+// auth cookie reaches the socket handshake (origin "*" can't be combined
+// with credentials, so the browser blocked the connection).
 const io = new Server(server, {
   cors: {
-    origin: "*",
+    origin: corsMiddleware.allowedOrigins,
     methods: ["GET", "POST"],
+    credentials: true,
   },
 });
+const { authenticateAdminSocket } = require("./lib/util/socketAuth");
+const { ADMIN_ROOM, adminRoom } = require("./lib/util/adminNotifications");
 
 io.on("connection", (socket) => {
   // Market rep joins their personal room (existing behavior, unchanged) —
@@ -106,9 +112,16 @@ io.on("connection", (socket) => {
   // New: staff/admin dashboard joins the shared admin room —
   // order.controller.js emits the "new order placed" staff notification
   // into this room instead of broadcasting to every connected socket.
-  socket.on("join_admin_room", () => {
-    socket.join("admin");
-    console.log(`Socket ${socket.id} joined room admin`);
+  // Only a signed-in admin may listen to the admin rooms.
+  socket.on("join_admin_room", async (ack) => {
+    const adminId = await authenticateAdminSocket(socket);
+    if (!adminId) {
+      if (typeof ack === "function") ack({ ok: false });
+      return;
+    }
+    socket.join(ADMIN_ROOM); // shared admin-team notifications
+    socket.join(adminRoom(adminId)); // this admin's own (orders, onboarding...)
+    if (typeof ack === "function") ack({ ok: true });
   });
 
   // Same pattern for drivers, if/when a driver-facing notification is added
@@ -211,6 +224,8 @@ const ConsentRoute = require("./routes/consentRoutes");
 const deviceRouter = require("./routes/device.route");
 const PaymentRouter = require("./routes/payment.route");
 const WebhookRouter = require("./routes/webhook.route");
+const StoreRouter = require("./routes/store.route");
+const IngredientRouter = require("./routes/ingredient.route");
 
 app.use("/", CustomerRouter(io));
 // productRouter.js is now a factory (see routes/product.router.js) so
@@ -237,6 +252,10 @@ app.use("/consent", ConsentRoute());
 app.use("/device", deviceRouter(io));
 app.use("/payment", PaymentRouter());
 app.use("/webhook", WebhookRouter());
+// Global market open/closed switch (public GET, admin-only PATCH).
+app.use("/store", StoreRouter(io));
+// Admin-built suggested ingredient lists (public read, admin write).
+app.use("/ingredients", IngredientRouter());
 
 // 404 fallback
 app.use((req, res) => {

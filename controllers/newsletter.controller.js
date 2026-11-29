@@ -1,3 +1,4 @@
+const { emitAdminNotification } = require("../lib/util/adminNotifications");
 const { authMiddleware } = require("../middleware/authMiddleware");
 const News = require("../models/NewsLetter");
 const Notification = require("../models/Notification");
@@ -16,8 +17,9 @@ module.exports.subcribeNews = async (io, req, res, next) => {
 
   const saved = await News.create({ email });
 
+  let notification;
   if (saved) {
-    const notification = await Notification.create({
+    notification = await Notification.create({
       category: "newsletter",
       title: "newsletter signup",
       message: `${email} signed up for newsletter`,
@@ -28,9 +30,8 @@ module.exports.subcribeNews = async (io, req, res, next) => {
     });
   }
 
-  // Emit notifications to all connected clients
-  const notifications = await Notification.find();
-  io.emit("notification", notifications);
+  // Tell the signed-in admins (only the new notification, not the whole table)
+  emitAdminNotification(io, notification);
   return res.status(201).send({ message: "You have subscribed successfully" });
 };
 module.exports.getAllNewsLetterSub = async (req, res, next) => {

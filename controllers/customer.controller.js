@@ -6,6 +6,7 @@ const Forget = require("../models/Forget");
 const { sendEmail } = require("../lib/util/sendEmail");
 const { authMiddleware } = require("../middleware/authMiddleware");
 const Notification = require("../models/Notification");
+const { emitAdminNotification } = require("../lib/util/adminNotifications");
 const { notifyAdminAction, notifyUser } = require("../lib/util/deliverNotification");
 const { sendWelcomeEmail, notifyAdminOnboarded } = require("../lib/util/onboarding");
 const TempUser = require("../models/tempUser");
@@ -78,20 +79,74 @@ const killSession = async (req, res) => {
   return token;
 };
 
+const KNOWN_ROLES = [2001, 5000, 6000, 7000];
+
+/**
+ * Decides whether a sign-up may use the ADMIN role.
+ *
+ *  - If ADMIN_SIGNUP_CODE is set in the environment, the request must carry
+ *    the matching `admin_code`.
+ *  - If it is NOT set, only the very first admin can sign up (so a brand new
+ *    deployment can bootstrap itself). After that, admin sign-up is closed
+ *    until ADMIN_SIGNUP_CODE is configured.
+ *
+ * Without this, anyone who POSTed { role: 5000 } to /create became an admin.
+ */
+const checkAdminSignup = async (adminCode) => {
+  const expected = (process.env.ADMIN_SIGNUP_CODE || "").trim();
+
+  if (expected) {
+    const given = Buffer.from(String(adminCode || "").trim());
+    const wanted = Buffer.from(expected);
+    const ok =
+      given.length === wanted.length && crypto.timingSafeEqual(given, wanted);
+    return ok
+      ? { ok: true }
+      : { ok: false, status: 403, message: "Invalid admin access code." };
+  }
+
+  const adminExists = await Customer.exists({ role: 5000 });
+  if (adminExists) {
+    return {
+      ok: false,
+      status: 403,
+      message:
+        "Admin sign-up is closed. Ask an existing admin for the admin access code.",
+    };
+  }
+  return { ok: true };
+};
+
 module.exports.createAccount = async (io, req, res, next) => {
   try {
     const {
       first_name,
       last_name,
       phone_number,
-      email,
+      email: rawEmail,
       password,
-      role,
+      role: requestedRole,
       availability,
+      admin_code,
     } = req.body;
 
-    if (!first_name || !last_name || !email || !password) {
+    if (!first_name || !last_name || !rawEmail || !password) {
       return res.status(400).send({ message: "Credentials are required!" });
+    }
+
+    // Accept the role as a number or numeric string; default to customer.
+    const role =
+      requestedRole === undefined || requestedRole === null || requestedRole === ""
+        ? 2001
+        : Number(requestedRole);
+    if (!KNOWN_ROLES.includes(role)) {
+      return res.status(400).send({ message: "Invalid account type." });
+    }
+    if (role === 5000) {
+      const adminCheck = await checkAdminSignup(admin_code);
+      if (!adminCheck.ok) {
+        return res.status(adminCheck.status).send({ message: adminCheck.message });
+      }
     }
 
     // Optional field: validate only if provided
@@ -100,6 +155,10 @@ module.exports.createAccount = async (io, req, res, next) => {
         .status(400)
         .send({ message: "Availability must be true or false" });
     }
+
+    // Emails are stored lowercase; compare the same way so "Admin@x.com"
+    // can't slip past the duplicate check or break OTP lookup later.
+    const email = String(rawEmail).trim().toLowerCase();
 
     const check = await Customer.findOne({ email });
     if (check) {
@@ -158,11 +217,12 @@ module.exports.createAccount = async (io, req, res, next) => {
 
 module.exports.verifyOTPAndCreateAccount = async (io, req, res, next) => {
   try {
-    const { email, otp } = req.body;
+    const { email: rawEmail, otp } = req.body;
 
-    if (!email || !otp) {
+    if (!rawEmail || !otp) {
       return res.status(400).send({ message: "Email and OTP are required!" });
     }
+    const email = String(rawEmail).trim().toLowerCase();
 
     const tempUserRecord = await TempUser.findOne({ email });
     if (!tempUserRecord) {
@@ -198,27 +258,33 @@ module.exports.verifyOTPAndCreateAccount = async (io, req, res, next) => {
 
     const onboardingType =
       data.role === 6000 ? "marketrep" : data.role === 7000 ? "rider" : "customer";
-    const onboardingTasks = await Promise.allSettled([
-      sendWelcomeEmail(onboardingType, {
-        email: data.email,
-        firstName: data.first_name,
-      }),
-      notifyAdminOnboarded(io, onboardingType, data),
-    ]);
+    // Admins are internal staff: they must not get the shopper welcome email
+    // or be announced to the other admins as a new "customer".
+    const onboardingTasks =
+      data.role === 5000
+        ? []
+        : await Promise.allSettled([
+            sendWelcomeEmail(onboardingType, {
+              email: data.email,
+              firstName: data.first_name,
+            }),
+            notifyAdminOnboarded(io, onboardingType, data),
+          ]);
     onboardingTasks.forEach((result, index) => {
       if (result.status === "rejected") {
         console.error(`Account onboarding notification ${index} failed:`, result.reason);
       }
     });
 
-    await Notification.create({
-      title: "A new account has been created",
-      full_name: `${tempUserRecord.first_name.trim()} ${tempUserRecord.last_name.trim()}`,
-      category: "account-creation",
-    });
-
-    const notifications = await Notification.find();
-    io.emit("notification", notifications);
+    // Admin sign-ups are staff, not customers: no "new account" alert for them.
+    if (data.role !== 5000) {
+      const accountNotification = await Notification.create({
+        title: "A new account has been created",
+        full_name: `${tempUserRecord.first_name.trim()} ${tempUserRecord.last_name.trim()}`,
+        category: "account-creation",
+      });
+      emitAdminNotification(io, accountNotification);
+    }
     // Web: httpOnly cookie only. Mobile: token returned in the body.
     const { platform, token } = await issueAuth(req, res, {
       userId: data._id,
@@ -242,11 +308,12 @@ module.exports.verifyOTPAndCreateAccount = async (io, req, res, next) => {
 
 module.exports.resendOTP = async (req, res, next) => {
   try {
-    const { email } = req.body;
+    const rawEmail = req.body.email;
 
-    if (!email) {
+    if (!rawEmail) {
       return res.status(400).send({ message: "Email is required!" });
     }
+    const email = String(rawEmail).trim().toLowerCase();
 
     const tempUserRecord = await TempUser.findOne({ email });
     if (!tempUserRecord) {

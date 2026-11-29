@@ -90,3 +90,14 @@ SDK.
 - The mobile apps expose an opt-in Google Analytics setting. Web analytics
   reuses each web app's existing GA4 property. No SMS provider or SMS delivery
   is used.
+
+## Cooking assistant (customer "Check your ingredients" page)
+
+`POST /ingredients/assistant` powers the chat on the customer ingredients page. It calls the Google Gemini API from the server, so the key never reaches the browser.
+
+| Variable | Required | Notes |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | yes | Free key from https://aistudio.google.com/apikey. Without it the endpoint answers `503` and the chat shows an error toast. |
+| `GEMINI_MODEL` | no | Defaults to `gemini-2.5-flash`. |
+
+The assistant can only suggest products it finds in our catalogue (in stock, not disabled); every suggested id is re-checked in the database before it is shown. `POST /ingredients/assistant/add-to-cart` (Continue) re-reads live prices and stock. The chat is limited to 12 messages per minute per customer. If Google's free-tier quota is hit, customers see a "very busy, try again in a minute" message.

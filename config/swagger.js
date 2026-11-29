@@ -82,6 +82,7 @@ const options = {
             product_image: { type: "string" },
             alt_image: { type: "string" },
             out_of_stock: { type: "boolean" },
+            is_disabled: { type: "boolean" },
           },
         },
         Order: {
