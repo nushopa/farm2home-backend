@@ -197,6 +197,21 @@ describe("runAssistant", () => {
     delete process.env.GEMINI_FALLBACK_MODELS;
   });
 
+  it("skips a retired model (404) and uses the next one without retrying it", async () => {
+    process.env.GEMINI_MODEL = "retired-model";
+    process.env.GEMINI_FALLBACK_MODELS = "live-model";
+    jest.spyOn(console, "error").mockImplementation(() => {});
+    axios.post
+      .mockRejectedValueOnce({ response: { status: 404, data: {} }, message: "gone" })
+      .mockResolvedValueOnce(text("Hi"));
+    const out = await runAssistant([{ role: "user", content: "food" }]);
+    expect(out.reply).toBe("Hi");
+    expect(axios.post).toHaveBeenCalledTimes(2);
+    expect(axios.post.mock.calls[1][0]).toContain("live-model");
+    delete process.env.GEMINI_MODEL;
+    delete process.env.GEMINI_FALLBACK_MODELS;
+  });
+
   it("maps the conversation to Gemini roles and ignores hidden thought text", async () => {
     axios.post.mockResolvedValueOnce(
       reply([{ text: "thinking...", thought: true }, { text: "Which dish?" }]),
