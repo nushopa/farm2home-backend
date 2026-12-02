@@ -51,7 +51,7 @@ const body = (extra = {}) => ({
   first_name: "Ada",
   last_name: "Obi",
   email: "Ada@Example.com ",
-  phone_number: "0800",
+  phone_number: "08031234567",
   password: "secret1",
   ...extra,
 });
@@ -127,7 +127,7 @@ describe("admin sign-up", () => {
     TempUser.findOne.mockResolvedValue({
       first_name: "Ada",
       last_name: "Obi",
-      phone_number: "0800",
+      phone_number: "08031234567",
       email: "ada@example.com",
       password: "hashed",
       role: "5000",

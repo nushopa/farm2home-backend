@@ -1,4 +1,5 @@
 const { Schema, model } = require("mongoose");
+const { normalizePhone } = require("../lib/util/phone");
 
 const CustomerSchema = new Schema(
   {
@@ -26,6 +27,31 @@ const CustomerSchema = new Schema(
     phone_number: {
       type: String,
       default: "",
+    },
+    // Canonical E.164 form of phone_number (see lib/util/phone.js). Unique among
+    // accounts that have one, so no two people can share a phone number. Left
+    // unset (not "") when there is no number, so the unique index ignores it.
+    phone_normalized: {
+      type: String,
+      default: undefined,
+    },
+
+    // Referral programme: this person's own shareable code ...
+    referral_code: {
+      type: String,
+      uppercase: true,
+      trim: true,
+      default: undefined,
+    },
+    // ... and who (if anyone) referred them. Set once, at signup.
+    referred_by: {
+      type: Schema.Types.ObjectId,
+      ref: "Customer",
+      default: null,
+    },
+    referred_by_code: {
+      type: String,
+      default: null,
     },
     role: {
       type: Number,
@@ -93,5 +119,25 @@ const CustomerSchema = new Schema(
   },
   { timestamps: true },
 );
+
+// Keep phone_normalized in step with phone_number whenever it changes.
+CustomerSchema.pre("validate", function () {
+  if (this.isModified("phone_number")) {
+    const n = normalizePhone(this.phone_number);
+    this.phone_normalized = n.ok ? n.value : undefined;
+  }
+});
+
+// Only enforce uniqueness where a value exists (partial index), so accounts
+// without a phone (e.g. Google sign-ups) don't collide with each other.
+CustomerSchema.index(
+  { phone_normalized: 1 },
+  { unique: true, partialFilterExpression: { phone_normalized: { $type: "string" } } },
+);
+CustomerSchema.index(
+  { referral_code: 1 },
+  { unique: true, partialFilterExpression: { referral_code: { $type: "string" } } },
+);
+CustomerSchema.index({ referred_by: 1 });
 
 module.exports = model("Customer", CustomerSchema);

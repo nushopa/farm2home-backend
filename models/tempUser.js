@@ -12,6 +12,13 @@ const tempUserSchema = new mongoose.Schema({
   phone_number: {
     type: String,
   },
+  phone_normalized: {
+    type: String,
+  },
+  // Referral code typed at signup; validated again when the OTP is verified.
+  referral_code: {
+    type: String,
+  },
   email: {
     type: String,
     required: true,

@@ -13,6 +13,13 @@ const TempUser = require("../models/tempUser");
 const BlacklistedToken = require("../models/BlacklistedToken");
 const passport = require("../config/passport");
 const crypto = require("crypto");
+const { normalizePhone, phoneVariants, looksLikeEmail } = require("../lib/util/phone");
+const {
+  generateUniqueCode,
+  findReferrerByCode,
+  attachReferral,
+} = require("../lib/referral");
+const { REFERRER_ROLES } = require("../constant/referralRules");
 const {
   ACCESS_COOKIE_NAME,
   ACCESS_TOKEN_TTL_MS,
@@ -128,6 +135,7 @@ module.exports.createAccount = async (io, req, res, next) => {
       role: requestedRole,
       availability,
       admin_code,
+      referral_code,
     } = req.body;
 
     if (!first_name || !last_name || !rawEmail || !password) {
@@ -167,6 +175,39 @@ module.exports.createAccount = async (io, req, res, next) => {
         .send({ message: "Account with this email already exists" });
     }
 
+    // Phone number: required (and unique) for shoppers and market reps, since
+    // it is used to sign in and to receive referral rewards. Staff accounts may
+    // omit it; if they give one we still store it but don't enforce uniqueness
+    // unless it is a valid number.
+    const phone = normalizePhone(phone_number);
+    const phoneRequired = REFERRER_ROLES.includes(role);
+    if (phoneRequired && !phone_number) {
+      return res.status(400).send({ message: "Phone number is required" });
+    }
+    if (phone_number && !phone.ok && phoneRequired) {
+      return res
+        .status(400)
+        .send({ message: "Enter a valid phone number, e.g. 08031234567" });
+    }
+    if (phone.ok) {
+      const phoneTaken = await Customer.exists({ phone_normalized: phone.value });
+      if (phoneTaken) {
+        return res
+          .status(409)
+          .send({ message: "An account with this phone number already exists" });
+      }
+    }
+
+    // Referral code (optional). Reject a bad code now so the person can fix it.
+    let cleanedReferralCode;
+    if (referral_code && String(referral_code).trim() && phoneRequired) {
+      const referrer = await findReferrerByCode(referral_code);
+      if (!referrer) {
+        return res.status(400).send({ message: "That referral code isn't valid" });
+      }
+      cleanedReferralCode = String(referral_code).trim().toUpperCase();
+    }
+
     const otp = otpGenerator.generate(6, {
       upperCaseAlphabets: false,
       lowerCaseAlphabets: false,
@@ -178,7 +219,9 @@ module.exports.createAccount = async (io, req, res, next) => {
     const tempUserData = {
       first_name,
       last_name,
-      phone_number,
+      phone_number: phone.ok ? phone.value : phone_number,
+      phone_normalized: phone.ok ? phone.value : undefined,
+      referral_code: cleanedReferralCode,
       email,
       password: hashPassword,
       role,
@@ -242,17 +285,63 @@ module.exports.verifyOTPAndCreateAccount = async (io, req, res, next) => {
       return res.status(400).send({ message: "Invalid OTP" });
     }
 
-    const data = await Customer.create({
-      first_name: tempUserRecord.first_name,
-      last_name: tempUserRecord.last_name,
-      phone_number: tempUserRecord.phone_number,
-      email: tempUserRecord.email,
-      password: tempUserRecord.password,
-      role: tempUserRecord.role,
-      ...(typeof tempUserRecord.availability === "boolean" && {
-        availability: tempUserRecord.availability,
-      }),
-    });
+    // Someone else may have registered this phone number while this OTP was
+    // pending; check again right before creating the account.
+    if (tempUserRecord.phone_normalized) {
+      const phoneTaken = await Customer.exists({
+        phone_normalized: tempUserRecord.phone_normalized,
+      });
+      if (phoneTaken) {
+        await TempUser.deleteOne({ email });
+        return res.status(409).send({
+          message:
+            "An account with this phone number already exists. Please register again with a different number.",
+        });
+      }
+    }
+
+    const newRole = Number(tempUserRecord.role);
+    let data;
+    try {
+      data = await Customer.create({
+        first_name: tempUserRecord.first_name,
+        last_name: tempUserRecord.last_name,
+        phone_number: tempUserRecord.phone_number,
+        email: tempUserRecord.email,
+        password: tempUserRecord.password,
+        role: tempUserRecord.role,
+        ...(REFERRER_ROLES.includes(newRole) && {
+          referral_code: await generateUniqueCode(),
+        }),
+        ...(typeof tempUserRecord.availability === "boolean" && {
+          availability: tempUserRecord.availability,
+        }),
+      });
+    } catch (err) {
+      // The unique index is the last line of defence against a race.
+      if (err?.code === 11000 && err?.keyPattern?.phone_normalized) {
+        await TempUser.deleteOne({ email });
+        return res.status(409).send({
+          message:
+            "An account with this phone number already exists. Please register again with a different number.",
+        });
+      }
+      throw err;
+    }
+
+    // Link to whoever referred them. Never blocks sign-up if it fails.
+    if (tempUserRecord.referral_code) {
+      try {
+        const referrer = await findReferrerByCode(tempUserRecord.referral_code);
+        await attachReferral({
+          referredId: data._id,
+          referrer,
+          code: tempUserRecord.referral_code,
+        });
+      } catch (err) {
+        console.error("Failed to record referral:", err);
+      }
+    }
 
     await TempUser.deleteOne({ email });
 
@@ -354,30 +443,54 @@ module.exports.resendOTP = async (req, res, next) => {
 
 module.exports.loginUser = async (req, res, next) => {
   try {
-    const { email, password: pass } = req.body;
+    // `identifier` is the email OR phone number. `email` / `phone_number` are
+    // still accepted so existing clients keep working.
+    const { identifier, email, phone_number, password: pass } = req.body;
+    const loginId = String(identifier ?? email ?? phone_number ?? "").trim();
 
-    if (!email || !pass)
-      return res.status(400).send({ message: "Email or Password is required" });
-
-    const userCheck = await Customer.findOne({ email });
-    if (userCheck) {
-      const verifyPassword = await bcrypt.compare(pass, userCheck.password);
-      if (verifyPassword) {
-        // Web: httpOnly cookie only. Mobile: token returned in the body.
-        const { platform, token } = await issueAuth(req, res, {
-          userId: userCheck._id,
-          role: userCheck.role,
-        });
-        const { password, createdAt, updatedAt, ...others } = userCheck._doc;
-        const responseBody = { user: others };
-        if (platform === "mobile") Object.assign(responseBody, { token });
-        return res.status(200).send(responseBody);
-      } else {
-        return res.status(401).send({ message: "Invalid Email or password" });
-      }
-    } else {
-      return res.status(401).send({ message: "Invalid Email or password" });
+    if (!loginId || !pass) {
+      return res
+        .status(400)
+        .send({ message: "Email or phone number and password are required" });
     }
+
+    let candidates = [];
+    if (looksLikeEmail(loginId)) {
+      const byEmail = await Customer.findOne({ email: loginId.toLowerCase() });
+      if (byEmail) candidates = [byEmail];
+    } else {
+      const phone = normalizePhone(loginId);
+      if (phone.ok) {
+        // Also match numbers saved before phone numbers were normalised.
+        candidates = await Customer.find({
+          $or: [
+            { phone_normalized: phone.value },
+            { phone_number: { $in: phoneVariants(phone) } },
+          ],
+        }).limit(5);
+      }
+    }
+
+    // Accounts that signed up with Google have no password to check.
+    for (const userCheck of candidates) {
+      if (!userCheck.password) continue;
+      const verifyPassword = await bcrypt.compare(pass, userCheck.password);
+      if (!verifyPassword) continue;
+
+      // Web: httpOnly cookie only. Mobile: token returned in the body.
+      const { platform, token } = await issueAuth(req, res, {
+        userId: userCheck._id,
+        role: userCheck.role,
+      });
+      const { password, createdAt, updatedAt, ...others } = userCheck._doc;
+      const responseBody = { user: others };
+      if (platform === "mobile") Object.assign(responseBody, { token });
+      return res.status(200).send(responseBody);
+    }
+
+    return res
+      .status(401)
+      .send({ message: "Invalid email, phone number or password" });
   } catch (error) {
     next(error);
   }
@@ -436,7 +549,7 @@ module.exports.updateProfile = async (req, res, next) => {
         return res.status(401).send({ message: "Unauthorized" });
       }
 
-      const { fname, lname, availability } = req.body;
+      const { fname, lname, availability, phone_number } = req.body;
 
       if (availability !== undefined && typeof availability !== "boolean") {
         return res
@@ -444,9 +557,29 @@ module.exports.updateProfile = async (req, res, next) => {
           .send({ message: "Availability must be true or false" });
       }
 
+      let newPhone;
+      if (phone_number !== undefined && phone_number !== "") {
+        newPhone = normalizePhone(phone_number);
+        if (!newPhone.ok) {
+          return res
+            .status(400)
+            .send({ message: "Enter a valid phone number, e.g. 08031234567" });
+        }
+        const clash = await Customer.exists({
+          phone_normalized: newPhone.value,
+          _id: { $ne: userId },
+        });
+        if (clash) {
+          return res.status(409).send({
+            message: "That phone number is already used by another account",
+          });
+        }
+      }
+
       const customer = await Customer.findById(userId);
 
       if (customer) {
+        if (newPhone) customer.phone_number = newPhone.value;
         // Fall back to existing values so sending only `availability`
         // doesn't blank out the required name fields.
         customer.first_name = fname || customer.first_name;

@@ -1,5 +1,34 @@
 const { Schema, model } = require("mongoose");
 
+// One purchasable size/pack of a product, e.g. "10kg" for 3000.
+// `units` = how much of product_total one purchase of this option uses
+// (10 if stock is counted in kg and this is the 10kg option, 1 if you count bags).
+const PriceOptionSchema = new Schema({
+  label: {
+    type: String,
+    required: true,
+    trim: true,
+  },
+  cost_price: {
+    type: Number,
+    required: true,
+    min: 0,
+  },
+  price: {
+    type: Number,
+    required: true,
+    min: 0,
+  },
+  units: {
+    type: Number,
+    default: 1,
+    validate: {
+      validator: (v) => Number.isFinite(v) && v > 0,
+      message: "units must be greater than 0",
+    },
+  },
+});
+
 const ProductSchema = new Schema(
   {
     product_name: {
@@ -19,6 +48,10 @@ const ProductSchema = new Schema(
     product_cost_price: {
       type: Number,
       required: true,
+    },
+    price_options: {
+      type: [PriceOptionSchema],
+      default: [],
     },
     product_des: {
       type: String,
@@ -54,17 +87,15 @@ const ProductSchema = new Schema(
       required: true,
     },
     out_of_stock: {
-     type: Boolean,
-     default: false,
+      type: Boolean,
+      default: false,
     },
-    // Admin switch: when true the product stays visible but customers
-    // cannot add it to a cart or order it.
     is_disabled: {
       type: Boolean,
       default: false,
     },
   },
-  { timestamps: true }
+  { timestamps: true },
 );
 
 module.exports = model("Product", ProductSchema);

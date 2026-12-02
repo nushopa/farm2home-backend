@@ -1,3 +1,4 @@
+const { recordQualifiedOrder } = require("../lib/referral");
 const crypto = require("crypto");
 const axios = require("axios");
 const Order = require("../models/Order");
@@ -479,6 +480,14 @@ async function fulfillOrder(reference, verifiedAmountKobo, status) {
     await notifyOrderPlaced(null, order);
   } catch (error) {
     console.error("Failed to notify order recipients:", error);
+  }
+
+  // The order is paid and verified: if this customer was referred, their
+  // referral now counts toward the referrer's reward. Must never fail the order.
+  try {
+    await recordQualifiedOrder(order, null);
+  } catch (error) {
+    console.error("Failed to record referral qualification:", error);
   }
 
   return order;

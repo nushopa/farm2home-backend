@@ -6,6 +6,7 @@ const {
   addToQuatity,
   minusToQuatity,
 } = require("../controllers/cart.controller");
+const { authMiddleware } = require("../middleware/authMiddleware");
 
 const CartRouter = Router();
 
@@ -20,7 +21,7 @@ const CartRouter = Router();
  * @swagger
  * /cart/add:
  *   post:
- *     summary: Add a product to a customer's cart
+ *     summary: Add a product (and chosen price option) to a customer's cart
  *     tags: [Cart]
  *     requestBody:
  *       required: true
@@ -32,19 +33,15 @@ const CartRouter = Router();
  *             properties:
  *               product_id: { type: string }
  *               customer_id: { type: string }
+ *               price_option_id:
+ *                 type: string
+ *                 description: Required when the product has price options
  *     responses:
- *       200:
- *         description: Product added to cart
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 product: { $ref: '#/components/schemas/CartItem' }
- *       400: { description: Missing IDs, product out of stock, or already in cart }
+ *       200: { description: Product added to cart }
+ *       400: { description: Missing IDs, option required, out of stock, or disabled }
  *       404: { description: Product not found }
  */
-CartRouter.post("/add", addToCart);
+CartRouter.post("/add", authMiddleware, addToCart);
 
 /**
  * @swagger
@@ -59,18 +56,9 @@ CartRouter.post("/add", addToCart);
  *         schema: { type: string }
  *         description: customer_id
  *     responses:
- *       200:
- *         description: Cart contents
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 cart:
- *                   type: array
- *                   items: { $ref: '#/components/schemas/CartItem' }
+ *       200: { description: Cart contents }
  */
-CartRouter.get("/get/:id", getSingleCart);
+CartRouter.get("/get/:id", authMiddleware, getSingleCart);
 
 /**
  * @swagger
@@ -78,38 +66,20 @@ CartRouter.get("/get/:id", getSingleCart);
  *   put:
  *     summary: Increment a cart item's quantity
  *     tags: [Cart]
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required: [id]
- *             properties:
- *               id: { type: string, description: Cart item ID }
  *     responses:
  *       200: { description: Quantity incremented }
- *       400: { description: Product currently out of stock }
+ *       400: { description: Not enough stock, or product disabled }
  *       404: { description: Cart not found }
  * /cart/dec:
  *   put:
  *     summary: Decrement a cart item's quantity (removes item at 1)
  *     tags: [Cart]
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required: [id]
- *             properties:
- *               id: { type: string, description: Cart item ID }
  *     responses:
  *       200: { description: Quantity decremented or item removed }
  *       404: { description: Cart not found }
  */
-CartRouter.put("/inc", addToQuatity);
-CartRouter.put("/dec", minusToQuatity);
+CartRouter.put("/inc", authMiddleware, addToQuatity);
+CartRouter.put("/dec", authMiddleware, minusToQuatity);
 
 /**
  * @swagger
@@ -117,19 +87,10 @@ CartRouter.put("/dec", minusToQuatity);
  *   delete:
  *     summary: Remove an item from the cart
  *     tags: [Cart]
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required: [id]
- *             properties:
- *               id: { type: string, description: Cart item ID }
  *     responses:
  *       200: { description: Item removed }
  *       404: { description: Cart not found }
  */
-CartRouter.delete("/delete", deleteFromCart);
+CartRouter.delete("/delete", authMiddleware, deleteFromCart);
 
 module.exports = CartRouter;

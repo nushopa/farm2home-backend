@@ -46,11 +46,9 @@ async function addOrder(io, req, res, next) {
     for (const item of products) {
       const product = await Product.findById(item.product_id._id);
       if (!product) {
-        return res
-          .status(404)
-          .send({
-            message: `Product with ID ${item.product_id._id} not found.`,
-          });
+        return res.status(404).send({
+          message: `Product with ID ${item.product_id._id} not found.`,
+        });
       }
       if (product.is_disabled) {
         return res.status(400).send({
@@ -63,6 +61,17 @@ async function addOrder(io, req, res, next) {
           message: `${product.product_name} is out of stock and cannot be ordered.`,
         });
       }
+
+      // PRICE OPTIONS: a product with options must be ordered with one of them.
+      if (product.price_options?.length) {
+        const opt = product.price_options.id(item.price_option_id);
+        if (!opt) {
+          return res.status(400).send({
+            message: `Please choose a size/option for ${product.product_name}.`,
+          });
+        }
+      }
+
       productMap.set(String(product._id), product);
     }
 
@@ -108,10 +117,17 @@ async function addOrder(io, req, res, next) {
       const productQuantity = parseInt(item.product_quatity);
       const product = productMap.get(String(productId));
       if (!product) {
-        next(`Product with ID ${productId} not found.`);
+        console.error(`Product with ID ${productId} not found.`);
         continue;
       }
-      const newProductTotal = product.product_total - productQuantity;
+
+      // PRICE OPTIONS: deduct stock by the units the chosen option uses.
+      const opt = item.price_option_id
+        ? product.price_options?.id(item.price_option_id)
+        : null;
+      const unitsUsed = productQuantity * (opt?.units ?? 1);
+      const newProductTotal = product.product_total - unitsUsed;
+
       await Product.findByIdAndUpdate(
         productId,
         { product_total: newProductTotal },
@@ -316,17 +332,18 @@ async function notifyOrderStatus(io, order, status, message) {
     .lean();
 
   if (customer) {
-    await notifyUser(io, {
-      ...customer,
-      email: customer.email || order.address?.email,
-    }, {
-      category: "order_status",
-      orderId,
-      title: message.title,
-      message: message.body,
-      metadata,
-      channels: ["push", "email"],
-    });
+    await notifyUser(
+      io,
+      { ...customer, email: customer.email || order.address?.email },
+      {
+        category: "order_status",
+        orderId,
+        title: message.title,
+        message: message.body,
+        metadata,
+        channels: ["push", "email"],
+      },
+    );
   }
 
   await notifyAdminAction(io, {
