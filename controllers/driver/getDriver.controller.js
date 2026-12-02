@@ -16,7 +16,7 @@ module.exports.getSingleDriver = async (req, res, next) => {
 };
 
 module.exports.getAllDrivers = async (req, res, next) => {
-  const { page = 1, limit = 20, availability } = req.query;
+  const { page = 1, limit = 20, availability, assignmentEligible } = req.query;
   const pageNum = Math.max(parseInt(page) || 1, 1);
   const limitNum = Math.max(parseInt(limit) || 20, 1);
   const skip = (pageNum - 1) * limitNum;
@@ -35,6 +35,13 @@ module.exports.getAllDrivers = async (req, res, next) => {
       const filter = {};
       if (availability === "true") filter.availability = true;
       if (availability === "false") filter.availability = false;
+      if (assignmentEligible === "true") {
+        filter.status = true;
+        filter.review = true;
+        for (const field of ["firstName", "lastName", "email", "phoneNumber", "dateOfBirth", "address", "workCity", "vehicleType", "proofOfIdentity", "licenseFile"]) {
+          filter[field] = { $type: "string", $regex: "\\S" };
+        }
+      }
 
       const drivers = await Driver.find(filter)
         .select("-password")

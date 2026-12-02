@@ -1,4 +1,5 @@
 const { Router } = require("express");
+const { authMiddleware } = require("../middleware/authMiddleware");
 const {
   addOrder,
   updateOrderStatus,
@@ -21,6 +22,7 @@ const {
   assignDistributor,
   unassignDistributor,
   getAssignedDistributor,
+  getAssignedOrderForDistributor,
   getOrdersByDistributor,
   confirmDeliveryCode,
   updateOrderStatusByMarketRep
@@ -41,6 +43,10 @@ const {
 
 const OrderRouter = (io) => {
   const router = Router();
+  const adminOnly = (req, res, next) => {
+    if (req.role !== 5000) return res.status(403).json({ message: "Admin access only." });
+    next();
+  };
 
   /**
    * @swagger
@@ -201,8 +207,8 @@ const OrderRouter = (io) => {
    *       400: { description: No distributor assigned }
    *       404: { description: Order not found }
    */
-  router.post("/assign", (req, res, next) => assignDistributor(io, req, res, next));
-  router.post("/unassign", unassignDistributor);
+  router.post("/assign", authMiddleware, adminOnly, (req, res, next) => assignDistributor(io, req, res, next));
+  router.post("/unassign", authMiddleware, adminOnly, (req, res, next) => unassignDistributor(io, req, res, next));
 
   /**
    * @swagger
@@ -242,8 +248,8 @@ const OrderRouter = (io) => {
    *       400: { description: No driver is assigned }
    *       404: { description: Order not found }
    */
-  router.put("/assign-driver", (req, res, next) => assignDriver(io, req, res, next));
-  router.put("/unassign-driver", unassignDriver);
+  router.put("/assign-driver", authMiddleware, adminOnly, (req, res, next) => assignDriver(io, req, res, next));
+  router.put("/unassign-driver", authMiddleware, adminOnly, (req, res, next) => unassignDriver(io, req, res, next));
 
   /**
    * @swagger
@@ -432,6 +438,7 @@ const OrderRouter = (io) => {
    *       204: { description: No orders found }
    */
   router.get("/assigned/:orderID", getAssignedDistributor);
+  router.get("/assigned-distributor/:distributorID", authMiddleware, adminOnly, getAssignedOrderForDistributor);
   router.get("/distributor/:distributorID", getOrdersByDistributor);
 
   /**

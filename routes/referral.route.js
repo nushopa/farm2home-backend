@@ -8,6 +8,7 @@ const router = express.Router();
 router.get("/me", authMiddleware, c.getMyReferrals);
 router.post("/apply", authMiddleware, c.applyReferralCode);
 router.put("/phone", authMiddleware, c.setMyPhone);
+router.post("/rewards/:id/claim", authMiddleware, c.claimMyReward);
 
 // Admin (role 5000 only)
 router.get("/admin/rewards", authMiddleware, c.requireAdmin, c.listRewards);

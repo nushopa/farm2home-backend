@@ -11,7 +11,7 @@ const {
 } = require("../lib/referral");
 const rewards = require("../lib/referralRewards");
 const { normalizePhone } = require("../lib/util/phone");
-const { REWARD_STATUS } = require("../constant/referralRules");
+const { AUTO_APPROVE, REWARD_STATUS } = require("../constant/referralRules");
 
 const ADMIN_ROLE = 5000;
 
@@ -79,6 +79,57 @@ const setMyPhone = handle(async (req, res) => {
   return res.status(200).send({ message: "Phone number saved", phone_number: n.value });
 });
 
+const claimMyReward = handle(async (req, res) => {
+  const reward = await ReferralReward.findOne({
+    _id: req.params.id,
+    referrer_id: req.userId,
+  });
+  if (!reward) return res.status(404).send({ message: "Referral reward not found" });
+  if (reward.status !== REWARD_STATUS.PENDING_APPROVAL) {
+    return res.status(409).send({ message: "This reward is no longer available to claim" });
+  }
+  if (reward.claimed_at) {
+    return res.status(200).send({ message: "Reward already claimed", claimed_at: reward.claimed_at });
+  }
+
+  const customer = await Customer.findById(req.userId).select("phone_number phone_normalized");
+  const phone = normalizePhone(customer?.phone_normalized || customer?.phone_number);
+  if (!phone.ok || phone.country !== "NG") {
+    return res.status(400).send({ message: "Add a valid Nigerian phone number before claiming your data reward" });
+  }
+
+  const claimed = await ReferralReward.findOneAndUpdate(
+    {
+      _id: reward._id,
+      referrer_id: req.userId,
+      status: REWARD_STATUS.PENDING_APPROVAL,
+      claimed_at: null,
+    },
+    { $set: { claimed_at: new Date() } },
+    { new: true },
+  );
+  if (!claimed) {
+    const current = await ReferralReward.findOne({ _id: reward._id, referrer_id: req.userId });
+    if (current?.claimed_at) {
+      return res.status(200).send({ message: "Reward already claimed", claimed_at: current.claimed_at });
+    }
+    return res.status(409).send({ message: "This reward was updated. Refresh and try again." });
+  }
+
+  if (AUTO_APPROVE) {
+    await rewards.approveReward(claimed._id, { auto: true }).catch((err) => {
+      console.error("Auto-approve of claimed referral reward failed:", err);
+    });
+  }
+
+  return res.status(200).send({
+    message: AUTO_APPROVE
+      ? "Reward claimed. Your data reward is being sent."
+      : "Reward claimed. It is now waiting for review before your data is sent.",
+    claimed_at: claimed.claimed_at,
+  });
+});
+
 /* ---------------- admin ---------------- */
 
 const mapReward = (r) => ({
@@ -87,6 +138,7 @@ const mapReward = (r) => ({
   plan: r.plan,
   status: r.status,
   phone: r.phone,
+  claimed_at: r.claimed_at,
   network: r.network,
   created_at: r.createdAt,
   approved_at: r.approved_at,
@@ -190,6 +242,7 @@ module.exports = {
   getMyReferrals,
   applyReferralCode,
   setMyPhone,
+  claimMyReward,
   listRewards,
   approve,
   reject,

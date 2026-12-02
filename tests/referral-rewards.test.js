@@ -15,7 +15,7 @@ const { notifyUser } = require("../lib/util/deliverNotification");
 const { approveReward, rejectReward, markCredited, checkStatus } = require("../lib/referralRewards");
 const { interpretVtpass, lagosStamp } = jest.requireActual("../lib/dataProvider");
 
-const rewardDoc = (extra = {}) => ({ _id: "rw1", referrer_id: "R1", status: "pending_approval", plan: "1GB", ...extra });
+const rewardDoc = (extra = {}) => ({ _id: "rw1", referrer_id: "R1", status: "pending_approval", plan: "1GB", claimed_at: new Date("2026-01-01T00:00:00.000Z"), ...extra });
 const referrer = (phone) => ({ select: async () => ({ phone_number: phone, phone_normalized: phone }) });
 
 beforeEach(() => {
@@ -28,6 +28,12 @@ beforeEach(() => {
 });
 
 describe("approveReward", () => {
+  it("requires the customer to claim before admin approval", async () => {
+    ReferralReward.findById.mockResolvedValue(rewardDoc({ claimed_at: null }));
+    await expect(approveReward("rw1", {})).rejects.toMatchObject({ status: 409 });
+    expect(ReferralReward.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
   it("approves with the auto-detected network and leaves data to be sent manually", async () => {
     const r = await approveReward("rw1", { adminId: "A1" });
     const set = ReferralReward.findOneAndUpdate.mock.calls[0][1].$set;

@@ -20,6 +20,8 @@ const ReferralRewardSchema = new Schema(
       default: REWARD_STATUS.PENDING_APPROVAL,
       index: true,
     },
+    // Customers claim earned rewards before an admin can approve and send data.
+    claimed_at: { type: Date, default: null },
     approved_by: { type: Schema.Types.ObjectId, ref: "Customer", default: null },
     approved_at: { type: Date, default: null },
     rejected_reason: { type: String, default: null },

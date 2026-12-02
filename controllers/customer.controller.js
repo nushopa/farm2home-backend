@@ -1008,7 +1008,7 @@ module.exports.getCustomerCountByMonth = async (req, res, next) => {
 };
 
 module.exports.getAllDistributors = async (req, res, next) => {
-  const { page = 1, limit = 20 } = req.query;
+  const { page = 1, limit = 20, assignmentEligible } = req.query;
   const skip = (page - 1) * limit;
 
   try {
@@ -1020,14 +1020,22 @@ module.exports.getAllDistributors = async (req, res, next) => {
         });
       }
 
-      const distributors = await Customer.find({ role: 6000 })
+      const filter = { role: 6000 };
+      if (assignmentEligible === "true") {
+        Object.assign(filter, { status: "approved", profile_completed: true });
+        for (const field of ["first_name", "last_name", "email", "phone_number", "city", "address", "state", "id_type", "proof_Of_Identity"]) {
+          filter[field] = { $type: "string", $regex: "\\S" };
+        }
+        filter.date_of_birth = { $type: "date" };
+      }
+      const distributors = await Customer.find(filter)
         .select("-password")
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(parseInt(limit))
         .lean();
 
-      const totalDistributors = await Customer.countDocuments({ role: 6000 });
+      const totalDistributors = await Customer.countDocuments(filter);
 
       return res.status(200).send({
         distributors,
