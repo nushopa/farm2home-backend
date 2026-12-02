@@ -227,6 +227,9 @@ const WebhookRouter = require("./routes/webhook.route");
 const StoreRouter = require("./routes/store.route");
 const IngredientRouter = require("./routes/ingredient.route");
 const ReferralRouter = require("./routes/referral.route");
+const StoryRouter = require("./routes/story.route");
+const sitemap = require("./controllers/sitemap.controller");
+
 
 app.use("/", CustomerRouter(io));
 // productRouter.js is now a factory (see routes/product.router.js) so
@@ -258,6 +261,8 @@ app.use("/store", StoreRouter(io));
 // Admin-built suggested ingredient lists (public read, admin write).
 app.use("/ingredients", IngredientRouter());
 app.use("/referral", ReferralRouter);
+app.use("/stories", StoryRouter);
+app.get("/sitemap.xml", sitemap);
 
 // 404 fallback
 app.use((req, res) => {
