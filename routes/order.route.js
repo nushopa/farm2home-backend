@@ -1,7 +1,6 @@
 const { Router } = require("express");
 const { authMiddleware } = require("../middleware/authMiddleware");
 const {
-  addOrder,
   updateOrderStatus,
   getAllOrders,
   getOrdersByOrderId,
@@ -52,48 +51,14 @@ const OrderRouter = (io) => {
    * @swagger
    * /order:
    *   post:
-   *     summary: Place a new order
+   *     summary: Deprecated direct order creation endpoint
+   *     description: Orders are created automatically only after the payment provider confirms payment. Use POST /payment/initialize instead.
+   *     security: [{ bearerAuth: [] }]
    *     tags: [Orders]
-   *     requestBody:
-   *       required: true
-   *       content:
-   *         application/json:
-   *           schema:
-   *             type: object
-   *             required: [orderID, products, address, customer_id, amount_paid]
-   *             properties:
-   *               orderID: { type: string }
-   *               products:
-   *                 type: array
-   *                 items:
-   *                   type: object
-   *                   properties:
-   *                     product_id: { type: object, properties: { _id: { type: string } } }
-   *                     product_quatity: { type: integer }
-   *               address:
-   *                 type: object
-   *                 properties:
-   *                   address: { type: string }
-   *                   city: { type: string }
-   *                   email: { type: string }
-   *                   first_name: { type: string }
-   *               customer_id: { type: string }
-   *               amount_paid: { type: number }
    *     responses:
-   *       200:
-   *         description: Order created and nearby distributors notified
-   *         content:
-   *           application/json:
-   *             schema:
-   *               type: object
-   *               properties:
-   *                 order: { $ref: '#/components/schemas/Order' }
-   *                 distributors:
-   *                   type: array
-   *                   items: { type: object }
-   *       400: { description: A product in the order is out of stock }
-   *       404: { description: A product in the order was not found }
-   *       422: { description: Missing required fields }
+   *       401: { description: Authentication required }
+   *       403: { description: Customer account required }
+   *       410: { description: Orders are created after provider-confirmed payment }
    *   get:
    *     summary: List all orders (paginated, staff only)
    *     tags: [Orders]
@@ -109,7 +74,14 @@ const OrderRouter = (io) => {
    *       200: { description: Paginated order list }
    *       401: { description: Not authorized }
    */
-  router.post("/", (req, res, next) => addOrder(io, req, res, next));
+  router.post("/", authMiddleware, (req, res) => {
+    if (req.role !== 2001) {
+      return res.status(403).json({ message: "Customer account required." });
+    }
+    return res.status(410).json({
+      message: "Direct order creation is no longer supported. Orders are created after payment is confirmed.",
+    });
+  });
   router.get("/", getAllOrders);
 
   /**

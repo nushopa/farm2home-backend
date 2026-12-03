@@ -220,22 +220,30 @@ async function initializeTransaction(req, res) {
     customer_id,
     address,
     delivery_quote_id,
-    email,
     platform,
     callback_url,
   } = req.body;
 
-  if (!customer_id || !address || !email) {
-    return res.status(422).send({ message: "All fields are required!" });
+  if (!req.userId || !req.customer) {
+    return res.status(401).send({ message: "A valid customer session is required." });
+  }
+  if (!address) {
+    return res.status(422).send({ message: "A delivery address is required." });
   }
 
-  // Ownership check (mirrors getDeliveryOptions). Only enforced when the
-  // route is behind auth middleware that sets req.userId.
-  if (req.userId !== undefined && String(req.userId) !== String(customer_id)) {
+  // Never use a client-supplied customer ID or email as payment identity.
+  if (customer_id && String(req.userId) !== String(customer_id)) {
     return res.status(403).send({
       message: "You can only start a payment for your own account.",
     });
   }
+
+  const customer = req.customer;
+  if (!customer || customer.role !== 2001 || !customer.email) {
+    return res.status(403).send({ message: "A valid customer account is required to make a payment." });
+  }
+  const customerId = customer._id;
+  const customerEmail = customer.email;
 
   if (!SQUAD_SECRET_KEY || !SQUAD_BASE_URL) {
     console.error("[squad] Cannot initialise: credentials are not configured.");
@@ -249,12 +257,12 @@ async function initializeTransaction(req, res) {
   let squadPayload = null;
 
   try {
-    pending = await buildPendingOrder(customer_id, address, delivery_quote_id);
+    pending = await buildPendingOrder(customerId, address, delivery_quote_id);
     const reference = pending._id.toString();
 
     squadPayload = {
       amount: pending.amount * 100, // kobo
-      email,
+      email: customerEmail,
       currency: "NGN",
       initiate_type: "inline",
       transaction_ref: reference,
@@ -498,12 +506,22 @@ async function fulfillOrder(reference, verifiedAmountKobo, status) {
 /* ------------------------------------------------------------------ */
 
 async function getOrderStatus(req, res) {
-  const { reference } = req.params;
+  const reference = String(req.params.reference || "");
+  if (!/^[a-f\d]{24}$/i.test(reference)) {
+    return res.status(404).send({ status: "not_found" });
+  }
+
   try {
-    const order = await Order.findOne({ orderID: reference });
+    const order = await Order.findOne({
+      orderID: reference,
+      customer_id: req.userId,
+    });
     if (order) return res.status(200).send({ status: "fulfilled", order });
 
-    let pending = await PendingOrder.findById(reference);
+    let pending = await PendingOrder.findOne({
+      _id: reference,
+      customer_id: req.userId,
+    });
     if (!pending) return res.status(404).send({ status: "not_found" });
 
     if (pending.status === "pending") {
@@ -537,7 +555,10 @@ async function getOrderStatus(req, res) {
       }
     }
 
-    pending = await PendingOrder.findById(reference);
+    pending = await PendingOrder.findOne({
+      _id: reference,
+      customer_id: req.userId,
+    });
     return res
       .status(200)
       .send({ status: pending ? pending.status : "not_found" });

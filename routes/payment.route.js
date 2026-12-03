@@ -3,6 +3,31 @@ const {
   initializeTransaction,
   getOrderStatus,
 } = require("../controllers/payment.controller");
+const Customer = require("../models/Customer");
+const { authMiddleware } = require("../middleware/authMiddleware");
+
+const requireCustomer = async (req, res, next) => {
+  try {
+    const customer = await Customer.findById(req.userId).select("_id role status email");
+    if (!customer) {
+      return res.status(401).json({ message: "Your customer account could not be verified. Please sign in again." });
+    }
+    if (customer.role !== 2001) {
+      return res.status(403).json({ message: "Only customer accounts can make payments." });
+    }
+    req.customer = customer;
+    return next();
+  } catch (error) {
+    return next(error);
+  }
+};
+
+const requirePaymentEligible = (req, res, next) => {
+  if (["suspended", "rejected"].includes(req.customer?.status)) {
+    return res.status(403).json({ message: "This account is not allowed to make payments." });
+  }
+  return next();
+};
 
 /**
  * @swagger
@@ -19,6 +44,8 @@ const PaymentRouter = () => {
    * /payment/initialize:
    *   post:
    *     summary: Initialize a Squad hosted-checkout transaction for the customer's current cart
+   *     security:
+   *       - bearerAuth: []
    *     description: >
    *       Computes the order total server-side from the customer's cart (subtotal + the selected delivery
    *       quote fee + service charge), creates a PendingOrder record, and starts a Squad transaction. When
@@ -34,10 +61,10 @@ const PaymentRouter = () => {
    *         application/json:
    *           schema:
    *             type: object
-   *             required: [customer_id, address, email]
+   *             required: [address]
    *             properties:
-   *               customer_id: { type: string }
-   *               email: { type: string }
+   *               customer_id: { type: string, description: Optional compatibility field; must match the authenticated customer }
+   *               email: { type: string, description: Ignored; payment email is taken from the authenticated account }
    *               address:
    *                 type: object
    *                 description: Selected delivery address for this order
@@ -66,16 +93,20 @@ const PaymentRouter = () => {
    *                 amount: { type: number, description: Server-computed total in naira }
    *                 checkout_url: { type: string, description: Squad-hosted checkout URL }
    *       400: { description: Empty cart }
+   *       401: { description: A valid customer session is required }
+   *       403: { description: Customer account is not allowed to make payments }
    *       422: { description: Missing required fields }
    *       500: { description: Could not start payment }
    */
-  router.post("/initialize", initializeTransaction);
+  router.post("/initialize", authMiddleware, requireCustomer, requirePaymentEligible, initializeTransaction);
 
   /**
    * @swagger
    * /payment/status/{reference}:
    *   get:
    *     summary: Poll the status of a payment/order by reference
+   *     security:
+   *       - bearerAuth: []
    *     description: >
    *       Used by the frontend after the checkout UI closes, since closing does not necessarily mean the
    *       payment failed — transfer and USSD channels confirm asynchronously via the Squad webhook. Returns
@@ -106,9 +137,11 @@ const PaymentRouter = () => {
    *                   type: object
    *                   description: Present only when status is "fulfilled"
    *       404: { description: No pending order or order found for this reference }
+   *       401: { description: A valid customer session is required }
+   *       403: { description: Customer account is not allowed to make payments }
    *       500: { description: Could not retrieve order status }
    */
-  router.get("/status/:reference", getOrderStatus);
+  router.get("/status/:reference", authMiddleware, requireCustomer, getOrderStatus);
 
   return router;
 };
