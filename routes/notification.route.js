@@ -24,6 +24,7 @@ const {
 
 const NotificationRouter = () => {
   const router = Router();
+  const adminOnly = [authMiddleware, requireRole(ROLES.ADMIN)];
 
   /**
    * @swagger
@@ -32,7 +33,7 @@ const NotificationRouter = () => {
    *     summary: Get all notifications (admin/staff)
    *     tags: [Notifications]
    */
-  router.get("/", getAllNotifications);
+  router.get("/", ...adminOnly, getAllNotifications);
 
   /**
    * @swagger
@@ -61,7 +62,6 @@ const NotificationRouter = () => {
    *       200: { description: "{ success, unreadCount }" }
    *       404: { description: Notification not found }
    */
-  const adminOnly = [authMiddleware, requireRole(ROLES.ADMIN)];
   router.get("/admin", ...adminOnly, getAdminNotifications);
   router.patch("/admin/read-all", ...adminOnly, markAllAdminNotificationsRead);
   router.patch("/admin/:id/read", ...adminOnly, markAdminNotificationRead);
@@ -81,7 +81,8 @@ const NotificationRouter = () => {
    *       200: { description: Notifications for this customer }
    *       400: { description: Customer ID is required }
    */
-  router.get("/customer/:customerId", getCustomerNotifications);
+  const customerOnly = [authMiddleware, requireRole(ROLES.CUSTOMER)];
+  router.get("/customer/:customerId", ...customerOnly, getCustomerNotifications);
 
   /**
    * @swagger
@@ -98,7 +99,7 @@ const NotificationRouter = () => {
    *       200: { description: Notifications marked as read }
    *       400: { description: Customer ID is required }
    */
-  router.patch("/customer/:customerId/read-all", markAllNotificationsRead);
+  router.patch("/customer/:customerId/read-all", ...customerOnly, markAllNotificationsRead);
 
   /**
    * @swagger

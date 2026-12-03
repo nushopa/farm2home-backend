@@ -365,6 +365,16 @@ module.exports.verifyOTPAndCreateAccount = async (io, req, res, next) => {
       }
     });
 
+    if (newRole === 2001) {
+      await notifyUser(io, data, {
+        category: "onboarding",
+        title: "Your Nushopa account is ready",
+        message: "Your customer account is fully onboarded. You can now shop on Nushopa.",
+        metadata: { userType: "customer" },
+        channels: ["push"],
+      });
+    }
+
     // Admin sign-ups are staff, not customers: no "new account" alert for them.
     if (data.role !== 5000) {
       const accountNotification = await Notification.create({

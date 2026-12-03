@@ -79,9 +79,13 @@ async function assignDriver(io, req, res) {
           await notifyUser(io, customer, {
             category: "rider_assigned",
             orderId: order.orderID,
-            title: "A rider has been assigned 🚴",
-            message: "Your order is being prepared for delivery.",
-            metadata: { route: `/order-status/${encodeURIComponent(order.orderID)}` },
+            title: "A rider was assigned to your order 🚴",
+            message: `${driver.firstName} ${driver.lastName} will deliver your order.`,
+            metadata: {
+              riderId: String(driver._id),
+              riderName: `${driver.firstName} ${driver.lastName}`.trim(),
+              route: `/order-status/${encodeURIComponent(order.orderID)}`,
+            },
             channels: ["push", "email"],
           });
         } else {

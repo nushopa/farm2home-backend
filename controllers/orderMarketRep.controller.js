@@ -107,11 +107,15 @@ async function assignDistributor(io, req, res) {
       if (order.customer_id) {
         const customer = await Customer.findById(order.customer_id);
         if (customer) await notifyUser(io, customer, {
-          category: "order_processing",
+          category: "market_rep_assigned",
           orderId: orderID,
-          title: "Your order is being prepared",
-          message: "A market representative has been assigned to prepare your order.",
-          metadata: { route: `/order-status/${encodeURIComponent(orderID)}` },
+          title: "A market representative was assigned to your order",
+          message: `${distributor.first_name} ${distributor.last_name} will prepare your order.`,
+          metadata: {
+            marketRepId: String(distributor._id),
+            marketRepName: `${distributor.first_name} ${distributor.last_name}`.trim(),
+            route: `/order-status/${encodeURIComponent(orderID)}`,
+          },
           channels: ["push", "email"],
         });
       }

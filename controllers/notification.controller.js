@@ -10,6 +10,48 @@ const { getOptionalUser } = require("../lib/util/optionalAuth");
 const { adminFeedFilter } = require("../lib/util/adminNotifications");
 
 const MARKET_REP_ROLE = 6000;
+const CUSTOMER_ROLE = 2001;
+
+const customerNotificationFilter = (customerId) => ({
+  $or: [
+    {
+      $and: [
+        {
+          $or: [
+            {
+              recipient_id: customerId,
+              recipient_model: "Customer",
+              recipient_role: CUSTOMER_ROLE,
+            },
+            {
+              customer_id: customerId,
+              recipient_role: { $in: [CUSTOMER_ROLE, null] },
+            },
+          ],
+        },
+        {
+          $or: [
+            {
+              category: {
+                $in: ["order_placed", "market_rep_assigned", "rider_assigned"],
+              },
+            },
+            { category: "onboarding", "metadata.userType": "customer" },
+            {
+              category: "order_status",
+              "metadata.status": { $in: ["Processing", "Delivered"] },
+            },
+          ],
+        },
+      ],
+    },
+    {
+      customer_id: null,
+      recipient_id: null,
+      category: { $in: ["marketing", "new_product"] },
+    },
+  ],
+});
 
 const verifyMarketRep = async (distributorId) => {
   const customer = await Customer.findById(distributorId);
@@ -105,19 +147,15 @@ const markAllAdminNotificationsRead = async (req, res) => {
 
 const getCustomerNotifications = async (req, res) => {
   const { customerId } = req.params;
-  if (!customerId) {
+  if (!customerId || String(req.userId) !== String(customerId)) {
     return res
-      .status(400)
-      .json({ success: false, message: "Customer ID is required" });
+      .status(customerId ? 403 : 400)
+      .json({ success: false, message: customerId ? "Forbidden" : "Customer ID is required" });
   }
   try {
-    const notifications = await Notification.find({
-      $or: [
-        { customer_id: customerId },
-        { recipient_id: customerId, recipient_model: "Customer" },
-        { customer_id: null, category: { $in: ["marketing", "new_product"] } },
-      ],
-    }).sort({ createdAt: -1 });
+    const notifications = await Notification.find(
+      customerNotificationFilter(customerId),
+    ).sort({ createdAt: -1 });
     return res.status(200).json(notifications);
   } catch (error) {
     console.error("Error fetching customer notifications:", error);
@@ -287,22 +325,15 @@ const markNotificationRead = async (req, res) => {
 // public ones showing as unread again on next fetch.
 const markAllNotificationsRead = async (req, res) => {
   const { customerId } = req.params;
-  if (!customerId) {
+  if (!customerId || String(req.userId) !== String(customerId)) {
     return res
-      .status(400)
-      .json({ success: false, message: "Customer ID is required" });
+      .status(customerId ? 403 : 400)
+      .json({ success: false, message: customerId ? "Forbidden" : "Customer ID is required" });
   }
   try {
     const result = await Notification.updateMany(
       {
-        $or: [
-          { customer_id: customerId },
-          { recipient_id: customerId, recipient_model: "Customer" },
-          {
-            customer_id: null,
-            category: { $in: ["marketing", "new_product"] },
-          },
-        ],
+        ...customerNotificationFilter(customerId),
         read: false,
       },
       { $set: { read: true } },
