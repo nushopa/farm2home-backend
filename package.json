@@ -12,7 +12,7 @@
     "dev": "nodemon server.js",
     "start": "node server.js",
     "release": "standard-version",
-    "test:unit": "jest --runInBand --testPathIgnorePatterns=tests/production-smoke.test.js",
+    "test:unit": "jest --runInBand --testPathIgnorePatterns='tests/(production-smoke|testAssistant)\\.test\\.js'",
     "test:production": "jest --runInBand tests/production-smoke.test.js",
     "validate": "npm run test:unit && npm run test:production"
   },

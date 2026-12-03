@@ -48,7 +48,7 @@ describe("notification delivery", () => {
     sendPushNotification.mockResolvedValue([]);
 
     await notifyUser(io, user, {
-      category: "order",
+      category: "order_placed",
       title: "Order confirmed",
       message: "Delivery code: ABC123",
       orderId: "order-1",

@@ -67,8 +67,9 @@ module.exports.addToCart = async (req, res, next) => {
       row.product_quatity = newQuantity;
       row.unit_price = opt?.price ?? product.product_price;
       row.price_option_label = opt?.label;
+      await row.save();
     } else {
-      row = new Cart({
+      row = await Cart.create({
         customer_id,
         product_id,
         product_quatity: 1,
@@ -77,7 +78,6 @@ module.exports.addToCart = async (req, res, next) => {
         unit_price: opt?.price ?? product.product_price,
       });
     }
-    await row.save();
 
     return res.status(200).send({ product: row });
   } catch (error) {

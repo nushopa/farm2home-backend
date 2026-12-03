@@ -70,6 +70,8 @@ describe("initializeTransaction delivery quote", () => {
 
     await initializeTransaction(
       {
+        userId: "customer-1",
+        customer: { _id: "customer-1", role: 2001, email: "customer@example.com" },
         body: {
           customer_id: "customer-1",
           address: { city: "Ikeja" },

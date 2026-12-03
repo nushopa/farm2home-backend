@@ -175,7 +175,10 @@ describe("checkout", () => {
   it("does not start a payment while the market is closed", async () => {
     closed("Closed for the night");
     const r = res();
-    await initializeTransaction({ body }, r);
+    await initializeTransaction(
+      { body, userId: "c1", customer: { _id: "c1", role: 2001, email: "a@b.com" } },
+      r,
+    );
     expect(r.status).toHaveBeenCalledWith(403);
     expect(r.send).toHaveBeenCalledWith({
       message: "Closed for the night",
@@ -205,7 +208,10 @@ describe("checkout", () => {
     });
     PendingOrder.create.mockResolvedValue({ _id: "pending" });
     const r = res();
-    await initializeTransaction({ body }, r);
+    await initializeTransaction(
+      { body, userId: "c1", customer: { _id: "c1", role: 2001, email: "a@b.com" } },
+      r,
+    );
     expect(r.status).toHaveBeenCalledWith(400);
     expect(r.send.mock.calls[0][0].message).toMatch(/Yam.*unavailable/);
     expect(PendingOrder.create).not.toHaveBeenCalled();

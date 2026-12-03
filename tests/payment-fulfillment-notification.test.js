@@ -5,6 +5,7 @@ jest.mock("../models/Order", () => ({
 }));
 jest.mock("../models/PendingOrder", () => ({
   findById: jest.fn(),
+  findOne: jest.fn(),
   findOneAndUpdate: jest.fn(),
 }));
 jest.mock("../models/Cart", () => ({ deleteMany: jest.fn() }));
@@ -12,6 +13,9 @@ jest.mock("../models/PriceList", () => ({ findOne: jest.fn() }));
 jest.mock("../models/DeliveryQuote", () => ({ findOne: jest.fn() }));
 jest.mock("../lib/util/notifyOrderPlaced", () => ({
   notifyOrderPlaced: jest.fn().mockResolvedValue(),
+}));
+jest.mock("../lib/referral", () => ({
+  recordQualifiedOrder: jest.fn().mockResolvedValue(),
 }));
 
 process.env.SQUAD_SECRET_KEY = "sandbox_sk_test";
@@ -31,8 +35,8 @@ describe("payment fulfillment notifications", () => {
 
   it("notifies recipients when a verified payment creates an order", async () => {
     const pendingOrder = {
-      _id: "pending-1",
-      customer_id: "customer-1",
+      _id: "64a000000000000000000004",
+      customer_id: "64a000000000000000000003",
       address: { city: "Ikeja" },
       products: [
         {
@@ -52,7 +56,9 @@ describe("payment fulfillment notifications", () => {
       status: "processing",
       save: jest.fn().mockResolvedValue(),
     };
-    const order = { orderID: "pending-1", customer_id: "customer-1" };
+    const reference = "64a000000000000000000004";
+    const customerId = "64a000000000000000000003";
+    const order = { orderID: reference, customer_id: customerId };
     const res = {
       status: jest.fn().mockReturnThis(),
       send: jest.fn(),
@@ -61,6 +67,7 @@ describe("payment fulfillment notifications", () => {
     Order.findOne.mockResolvedValue(null);
     Order.create.mockResolvedValue(order);
     PendingOrder.findById.mockResolvedValue(pendingOrder);
+    PendingOrder.findOne.mockResolvedValue(pendingOrder);
     PendingOrder.findOneAndUpdate.mockResolvedValue(claimedPendingOrder);
     Cart.deleteMany.mockResolvedValue({ deletedCount: 1 });
     axios.get.mockResolvedValue({
@@ -72,7 +79,7 @@ describe("payment fulfillment notifications", () => {
       },
     });
 
-    await getOrderStatus({ params: { reference: "pending-1" } }, res);
+    await getOrderStatus({ userId: customerId, params: { reference } }, res);
 
     expect(notifyOrderPlaced).toHaveBeenCalledWith(null, order);
     expect(res.status).toHaveBeenCalledWith(200);

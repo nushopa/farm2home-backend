@@ -70,7 +70,7 @@ describe("market representative assignment", () => {
     await assignDistributor(io, { body: { orderID: "order-1", distributorID: "64a000000000000000000001" } }, res);
     expect(res.statusCode).toBe(200);
     expect(notifyUser).toHaveBeenCalledWith(io, expect.objectContaining({ role: 6000 }), expect.objectContaining({ category: "order_assigned" }));
-    expect(notifyUser).toHaveBeenCalledWith(io, expect.objectContaining({ _id: "64a000000000000000000003" }), expect.objectContaining({ category: "order_processing" }));
+    expect(notifyUser).toHaveBeenCalledWith(io, expect.objectContaining({ _id: "64a000000000000000000003" }), expect.objectContaining({ category: "market_rep_assigned" }));
   });
 });
 
