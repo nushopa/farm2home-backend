@@ -22,10 +22,12 @@ const getBearerToken = (req) => {
   return null;
 };
 
-// Cookie first, then Authorization header (used by user/admin/rep auth)
+// Authorization header first, then cookie (used by user/admin/rep auth)
 const getRequestToken = (req) => {
-  if (req.cookies?.[ACCESS_COOKIE_NAME]) return req.cookies[ACCESS_COOKIE_NAME];
-  return getBearerToken(req);
+  // An explicit Authorization header (mobile / iOS web) must win over the
+  // ambient cookie. Otherwise a leftover cookie from another portal on the
+  // same device (customer, admin...) silently overrides the rep's token.
+  return getBearerToken(req) || req.cookies?.[ACCESS_COOKIE_NAME] || null;
 };
 
 /**
@@ -71,10 +73,6 @@ const authMiddleware = async (req, res, next) => {
   }
 };
 
-/**
- * Driver auth.
- * Payload: { id, email }. Expects Authorization: Bearer <token>. Sets req.driverId.
- */
 const driverAuthMiddleware = (req, res, next) => {
   try {
     const token = getBearerToken(req);

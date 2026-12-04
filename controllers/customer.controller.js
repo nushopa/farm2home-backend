@@ -63,6 +63,7 @@ const issueAuth = async (req, res, { userId, role }) => {
   const token = signToken({ userId, role });
 
   if (platform === "mobile") {
+    clearTokenCookie(res);
     return { platform, token };
   }
 
@@ -77,13 +78,23 @@ const clearTokenCookie = (res) => {
   });
 };
 
+// const getRequestToken = (req) => {
+//   if (req.cookies?.[ACCESS_COOKIE_NAME]) return req.cookies[ACCESS_COOKIE_NAME];
+//   const authHeader = req.headers["authorization"];
+//   if (authHeader && authHeader.startsWith(AUTH_HEADER_PREFIX)) {
+//     return authHeader.slice(AUTH_HEADER_PREFIX.length);
+//   }
+//   return null;
+// };
+
+
 const getRequestToken = (req) => {
-  if (req.cookies?.[ACCESS_COOKIE_NAME]) return req.cookies[ACCESS_COOKIE_NAME];
+  // Authorization header first (see authMiddleware), then the cookie.
   const authHeader = req.headers["authorization"];
   if (authHeader && authHeader.startsWith(AUTH_HEADER_PREFIX)) {
     return authHeader.slice(AUTH_HEADER_PREFIX.length);
   }
-  return null;
+  return req.cookies?.[ACCESS_COOKIE_NAME] || null;
 };
 
 const killSession = async (req, res) => {
@@ -477,7 +488,7 @@ module.exports.loginUser = async (req, res, next) => {
       password: pass,
       role: reqRole,
     } = req.body;
-    
+
     const requestedRole =
       reqRole === undefined || reqRole === null || reqRole === ""
         ? null
