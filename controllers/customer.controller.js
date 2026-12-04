@@ -7,13 +7,23 @@ const { sendEmail } = require("../lib/util/sendEmail");
 const { authMiddleware } = require("../middleware/authMiddleware");
 const Notification = require("../models/Notification");
 const { emitAdminNotification } = require("../lib/util/adminNotifications");
-const { notifyAdminAction, notifyUser } = require("../lib/util/deliverNotification");
-const { sendWelcomeEmail, notifyAdminOnboarded } = require("../lib/util/onboarding");
+const {
+  notifyAdminAction,
+  notifyUser,
+} = require("../lib/util/deliverNotification");
+const {
+  sendWelcomeEmail,
+  notifyAdminOnboarded,
+} = require("../lib/util/onboarding");
 const TempUser = require("../models/tempUser");
 const BlacklistedToken = require("../models/BlacklistedToken");
 const passport = require("../config/passport");
 const crypto = require("crypto");
-const { normalizePhone, phoneVariants, looksLikeEmail } = require("../lib/util/phone");
+const {
+  normalizePhone,
+  phoneVariants,
+  looksLikeEmail,
+} = require("../lib/util/phone");
 const {
   generateUniqueCode,
   findReferrerByCode,
@@ -29,7 +39,7 @@ const {
 
 const cookieOptions = () => ({
   httpOnly: true,
-  secure: true, /*process.env.NODE_ENV === "production"*/
+  secure: true /*process.env.NODE_ENV === "production"*/,
   sameSite: "none",
   maxAge: ACCESS_TOKEN_TTL_MS,
   path: "/",
@@ -88,17 +98,6 @@ const killSession = async (req, res) => {
 
 const KNOWN_ROLES = [2001, 5000, 6000, 7000];
 
-/**
- * Decides whether a sign-up may use the ADMIN role.
- *
- *  - If ADMIN_SIGNUP_CODE is set in the environment, the request must carry
- *    the matching `admin_code`.
- *  - If it is NOT set, only the very first admin can sign up (so a brand new
- *    deployment can bootstrap itself). After that, admin sign-up is closed
- *    until ADMIN_SIGNUP_CODE is configured.
- *
- * Without this, anyone who POSTed { role: 5000 } to /create became an admin.
- */
 const checkAdminSignup = async (adminCode) => {
   const expected = (process.env.ADMIN_SIGNUP_CODE || "").trim();
 
@@ -144,7 +143,9 @@ module.exports.createAccount = async (io, req, res, next) => {
 
     // Accept the role as a number or numeric string; default to customer.
     const role =
-      requestedRole === undefined || requestedRole === null || requestedRole === ""
+      requestedRole === undefined ||
+      requestedRole === null ||
+      requestedRole === ""
         ? 2001
         : Number(requestedRole);
     if (!KNOWN_ROLES.includes(role)) {
@@ -153,7 +154,9 @@ module.exports.createAccount = async (io, req, res, next) => {
     if (role === 5000) {
       const adminCheck = await checkAdminSignup(admin_code);
       if (!adminCheck.ok) {
-        return res.status(adminCheck.status).send({ message: adminCheck.message });
+        return res
+          .status(adminCheck.status)
+          .send({ message: adminCheck.message });
       }
     }
 
@@ -190,11 +193,15 @@ module.exports.createAccount = async (io, req, res, next) => {
         .send({ message: "Enter a valid phone number, e.g. 08031234567" });
     }
     if (phone.ok) {
-      const phoneTaken = await Customer.exists({ phone_normalized: phone.value });
+      const phoneTaken = await Customer.exists({
+        phone_normalized: phone.value,
+      });
       if (phoneTaken) {
         return res
           .status(409)
-          .send({ message: "An account with this phone number already exists" });
+          .send({
+            message: "An account with this phone number already exists",
+          });
       }
     }
 
@@ -203,7 +210,9 @@ module.exports.createAccount = async (io, req, res, next) => {
     if (referral_code && String(referral_code).trim() && phoneRequired) {
       const referrer = await findReferrerByCode(referral_code);
       if (!referrer) {
-        return res.status(400).send({ message: "That referral code isn't valid" });
+        return res
+          .status(400)
+          .send({ message: "That referral code isn't valid" });
       }
       cleanedReferralCode = String(referral_code).trim().toUpperCase();
     }
@@ -346,7 +355,11 @@ module.exports.verifyOTPAndCreateAccount = async (io, req, res, next) => {
     await TempUser.deleteOne({ email });
 
     const onboardingType =
-      data.role === 6000 ? "marketrep" : data.role === 7000 ? "rider" : "customer";
+      data.role === 6000
+        ? "marketrep"
+        : data.role === 7000
+          ? "rider"
+          : "customer";
     // Admins are internal staff: they must not get the shopper welcome email
     // or be announced to the other admins as a new "customer".
     const onboardingTasks =
@@ -361,7 +374,10 @@ module.exports.verifyOTPAndCreateAccount = async (io, req, res, next) => {
           ]);
     onboardingTasks.forEach((result, index) => {
       if (result.status === "rejected") {
-        console.error(`Account onboarding notification ${index} failed:`, result.reason);
+        console.error(
+          `Account onboarding notification ${index} failed:`,
+          result.reason,
+        );
       }
     });
 
@@ -369,7 +385,8 @@ module.exports.verifyOTPAndCreateAccount = async (io, req, res, next) => {
       await notifyUser(io, data, {
         category: "onboarding",
         title: "Your Nushopa account is ready",
-        message: "Your customer account is fully onboarded. You can now shop on Nushopa.",
+        message:
+          "Your customer account is fully onboarded. You can now shop on Nushopa.",
         metadata: { userType: "customer" },
         channels: ["push"],
       });
@@ -453,9 +470,18 @@ module.exports.resendOTP = async (req, res, next) => {
 
 module.exports.loginUser = async (req, res, next) => {
   try {
-    // `identifier` is the email OR phone number. `email` / `phone_number` are
-    // still accepted so existing clients keep working.
-    const { identifier, email, phone_number, password: pass } = req.body;
+    const {
+      identifier,
+      email,
+      phone_number,
+      password: pass,
+      role: reqRole,
+    } = req.body;
+    
+    const requestedRole =
+      reqRole === undefined || reqRole === null || reqRole === ""
+        ? null
+        : Number(reqRole);
     const loginId = String(identifier ?? email ?? phone_number ?? "").trim();
 
     if (!loginId || !pass) {
@@ -486,6 +512,16 @@ module.exports.loginUser = async (req, res, next) => {
       if (!userCheck.password) continue;
       const verifyPassword = await bcrypt.compare(pass, userCheck.password);
       if (!verifyPassword) continue;
+
+      // NEW: block accounts whose role doesn't match the portal signing in.
+      if (requestedRole !== null && Number(userCheck.role) !== requestedRole) {
+        return res.status(403).send({
+          message:
+            requestedRole === 2001
+              ? "This account is not a customer account. Please sign in on the correct portal."
+              : "This account cannot sign in here.",
+        });
+      }
 
       // Web: httpOnly cookie only. Mobile: token returned in the body.
       const { platform, token } = await issueAuth(req, res, {
@@ -743,7 +779,10 @@ module.exports.updateMarketRepProfile = async (req, res, next) => {
             channels: ["push", "email"],
           });
         } catch (notifyErr) {
-          console.error("Failed to notify admins about completed market rep profile:", notifyErr);
+          console.error(
+            "Failed to notify admins about completed market rep profile:",
+            notifyErr,
+          );
         }
       }
 
@@ -1033,7 +1072,17 @@ module.exports.getAllDistributors = async (req, res, next) => {
       const filter = { role: 6000 };
       if (assignmentEligible === "true") {
         Object.assign(filter, { status: "approved", profile_completed: true });
-        for (const field of ["first_name", "last_name", "email", "phone_number", "city", "address", "state", "id_type", "proof_Of_Identity"]) {
+        for (const field of [
+          "first_name",
+          "last_name",
+          "email",
+          "phone_number",
+          "city",
+          "address",
+          "state",
+          "id_type",
+          "proof_Of_Identity",
+        ]) {
           filter[field] = { $type: "string", $regex: "\\S" };
         }
         filter.date_of_birth = { $type: "date" };
