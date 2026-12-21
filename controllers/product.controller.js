@@ -77,9 +77,21 @@ const UPDATABLE_FIELDS = [
 
 module.exports.getAllProduct = async (req, res, next) => {
   try {
-    const { q, page = 1, limit = 50 } = req.query;
+    const { q, search, page = 1, limit = 50 } = req.query;
     const skip = (page - 1) * limit;
     const filter = q ? { product_cat: q } : {};
+    // Server-side text search (used by the admin product pickers) so the
+    // client never has to download the whole catalogue just to filter it.
+    const term = String(search || "").trim().slice(0, 60);
+    if (term) {
+      const rx = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+      filter.$or = [
+        { product_name: rx },
+        { product_brand_name: rx },
+        { product_cat: rx },
+        { product_sub_cat: rx },
+      ];
+    }
 
     const products = await Product.find(filter)
       .sort({ createdAt: -1 })

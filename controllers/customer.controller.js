@@ -31,7 +31,7 @@ const {
 } = require("../lib/referral");
 const { REFERRER_ROLES } = require("../constant/referralRules");
 const {
-  ACCESS_COOKIE_NAME,
+  cookieNameForRequest,
   ACCESS_TOKEN_TTL_MS,
   ACCESS_TOKEN_TTL_JWT,
   AUTH_HEADER_PREFIX,
@@ -63,16 +63,16 @@ const issueAuth = async (req, res, { userId, role }) => {
   const token = signToken({ userId, role });
 
   if (platform === "mobile") {
-    clearTokenCookie(res);
+    clearTokenCookie(req, res);
     return { platform, token };
   }
 
-  res.cookie(ACCESS_COOKIE_NAME, token, cookieOptions());
+  res.cookie(cookieNameForRequest(req), token, cookieOptions());
   return { platform, token: undefined };
 };
 
-const clearTokenCookie = (res) => {
-  res.clearCookie(ACCESS_COOKIE_NAME, {
+const clearTokenCookie = (req, res) => {
+  res.clearCookie(cookieNameForRequest(req), {
     ...cookieOptions(),
     maxAge: undefined,
   });
@@ -94,7 +94,7 @@ const getRequestToken = (req) => {
   if (authHeader && authHeader.startsWith(AUTH_HEADER_PREFIX)) {
     return authHeader.slice(AUTH_HEADER_PREFIX.length);
   }
-  return req.cookies?.[ACCESS_COOKIE_NAME] || null;
+  return req.cookies?.[cookieNameForRequest(req)] || null;
 };
 
 const killSession = async (req, res) => {
@@ -103,7 +103,7 @@ const killSession = async (req, res) => {
   if (token) {
     await BlacklistedToken.create({ token });
   }
-  clearTokenCookie(res);
+  clearTokenCookie(req, res);
   return token;
 };
 
@@ -718,7 +718,7 @@ const isMarketRepProfileComplete = (marketRep) => {
   );
 };
 
-module.exports.updateMarketRepProfile = async (req, res, next) => {
+module.exports.updateMarketRepProfile = async (io, req, res, next) => {
   try {
     authMiddleware(req, res, async () => {
       const { userId } = req;
@@ -1143,7 +1143,6 @@ module.exports.getSingleDistributor = async (req, res, next) => {
 
 module.exports.getProfileDetails = async (req, res, next) => {
   try {
-    authMiddleware(req, res, async () => {
       const { userId } = req;
 
       if (!userId) {
@@ -1163,7 +1162,6 @@ module.exports.getProfileDetails = async (req, res, next) => {
         message: "Profile details retrieved successfully",
         customer,
       });
-    });
   } catch (error) {
     next(error);
   }
@@ -1268,7 +1266,7 @@ module.exports.googleCallback = (req, res, next) => {
         userId: customer._id,
         role: customer.role,
       });
-      res.cookie(ACCESS_COOKIE_NAME, accessToken, cookieOptions());
+      res.cookie(cookieNameForRequest(req), accessToken, cookieOptions());
       return res.redirect(`${process.env.F_URL}/auth/callback`);
     } catch (error) {
       next(error);

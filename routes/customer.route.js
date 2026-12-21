@@ -26,6 +26,7 @@ const {
 const {
   getCustomerCount,
 } = require("../controllers/dashboardSummary.controller");
+const { authMiddleware } = require("../middleware/authMiddleware");
 
 /**
  * @swagger
@@ -253,7 +254,7 @@ const CustomerRouter = (io) => {
    *       401: { description: Unauthorized }
    *       404: { description: Customer not found }
    */
-  router.get("/profile", getProfileDetails);
+  router.get("/profile",authMiddleware, getProfileDetails);
 
   /**
    * @swagger

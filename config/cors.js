@@ -53,6 +53,7 @@ const corsOptions = {
   },
   credentials: true,
   optionsSuccessStatus: 200,
+  maxAge: 86400,
 };
 
 const corsMiddleware = cors(corsOptions);
