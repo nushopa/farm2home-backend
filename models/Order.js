@@ -3,27 +3,39 @@ const mongoose = require("mongoose");
 const OrderSchema = new mongoose.Schema(
   {
     customer_id: {
-       type: mongoose.Schema.Types.ObjectId, 
-       ref: "Customer" 
-      },
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Customer",
+    },
     amount_paid: {
-       type: Number 
-      },
+      type: Number,
+    },
     products: {
-       type: Array, 
-       required: true 
-      },
+      type: Array,
+      required: true,
+    },
     markets: {
-       type: Array, 
-       required: true 
-      },
+      type: Array,
+      required: true,
+    },
     address: { type: Object },
     delivery_mode: {
       type: String,
       enum: ["standard", "fast"],
       default: "standard",
     },
+    branchId: { type: mongoose.Schema.Types.ObjectId, ref: "Branch" },
+    order_type: {
+      type: String,
+      enum: ["local", "bulk", "export"],
+      default: "local",
+    },
+    is_bulk: { type: Boolean, default: false },
+    country: { type: String, uppercase: true, trim: true, default: "NG" },
+    subtotal: { type: Number, min: 0 },
+    service_fee: { type: Number, min: 0 },
+    charge: { currency: String, amountMinor: Number, nairaPerUnit: Number },
     delivery_fee: { type: Number, min: 0 },
+    total_weight_kg: { type: Number, min: 0 },
     status: { type: String, default: "Processing" },
     orderID: { type: String, trim: true, unique: true },
     distributor_assigned: {
@@ -44,7 +56,7 @@ const OrderSchema = new mongoose.Schema(
     delivery_code: { type: String },
     product_image: { type: String, default: null },
   },
-  { timestamps: true }
+  { timestamps: true },
 );
 
 const order = mongoose.model("Order", OrderSchema);

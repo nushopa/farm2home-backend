@@ -7,6 +7,11 @@ jest.mock("../models/Categorie", () => ({
   insertMany: jest.fn(),
   estimatedDocumentCount: jest.fn(),
 }));
+jest.mock("../models/Department", () => ({
+  // Not migrated yet: no department filter is applied.
+  findOne: jest.fn().mockResolvedValue(null),
+  findById: jest.fn(),
+}));
 jest.mock("../models/Product", () => ({
   updateMany: jest.fn(),
   countDocuments: jest.fn(),
@@ -41,7 +46,7 @@ describe("category controller", () => {
       ])
     );
     const res = mockRes();
-    await controller.getCategories({}, res, jest.fn());
+    await controller.getCategories({ query: {} }, res, jest.fn());
 
     expect(Categorie.find).toHaveBeenCalledWith({ isActive: { $ne: false } });
     expect(res.send).toHaveBeenCalledWith({
@@ -64,13 +69,28 @@ describe("category controller", () => {
     );
   });
 
+  it("admin list can be scoped to one department", async () => {
+    const Department = require("../models/Department");
+    Department.findOne.mockResolvedValueOnce({ _id: "d1", slug: "pharmacy" });
+    Categorie.find.mockReturnValue(sortable([]));
+    const res = mockRes();
+
+    await controller.getAllCategories(
+      { query: { department: "pharmacy" } },
+      res,
+      jest.fn()
+    );
+
+    expect(Categorie.find).toHaveBeenCalledWith({ departmentId: "d1" });
+  });
+
   it("imports the old hardcoded list once, when the collection is empty", async () => {
     Categorie.estimatedDocumentCount.mockResolvedValue(0);
     Categorie.insertMany.mockResolvedValue([]);
     Categorie.find.mockReturnValue(sortable([]));
 
-    await controller.getCategories({}, mockRes(), jest.fn());
-    await controller.getCategories({}, mockRes(), jest.fn());
+    await controller.getCategories({ query: {} }, mockRes(), jest.fn());
+    await controller.getCategories({ query: {} }, mockRes(), jest.fn());
 
     expect(Categorie.insertMany).toHaveBeenCalledTimes(1);
     const seeded = Categorie.insertMany.mock.calls[0][0];

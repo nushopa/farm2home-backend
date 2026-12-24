@@ -6,6 +6,7 @@ const {
   getOrdersByOrderId,
   getOrdersByCustomer,
   signOrder,
+  updateOrderClassification,
 } = require("../controllers/order.controller");
 const {
   getTotalRevenue,
@@ -24,7 +25,7 @@ const {
   getAssignedOrderForDistributor,
   getOrdersByDistributor,
   confirmDeliveryCode,
-  updateOrderStatusByMarketRep
+  updateOrderStatusByMarketRep,
 } = require("../controllers/orderMarketRep.controller");
 const {
   assignDriver,
@@ -43,7 +44,8 @@ const {
 const OrderRouter = (io) => {
   const router = Router();
   const adminOnly = (req, res, next) => {
-    if (req.role !== 5000) return res.status(403).json({ message: "Admin access only." });
+    if (req.role !== 5000)
+      return res.status(403).json({ message: "Admin access only." });
     next();
   };
 
@@ -79,10 +81,11 @@ const OrderRouter = (io) => {
       return res.status(403).json({ message: "Customer account required." });
     }
     return res.status(410).json({
-      message: "Direct order creation is no longer supported. Orders are created after payment is confirmed.",
+      message:
+        "Direct order creation is no longer supported. Orders are created after payment is confirmed.",
     });
   });
-  router.get("/", getAllOrders);
+  router.get("/", authMiddleware, adminOnly, getAllOrders);
 
   /**
    * @swagger
@@ -115,7 +118,16 @@ const OrderRouter = (io) => {
    */
   // FIX: updateOrderStatus now takes `io` first so status-change
   // notifications can be persisted and pushed to customer_<id> only.
-  router.put("/update", (req, res, next) => updateOrderStatus(io, req, res, next));
+  router.put("/update", (req, res, next) =>
+    updateOrderStatus(io, req, res, next),
+  );
+  // Staff can correct how an order is classified (local / bulk / export).
+  router.put(
+    "/classification",
+    authMiddleware,
+    adminOnly,
+    updateOrderClassification,
+  );
 
   /**
    * @swagger
@@ -179,8 +191,12 @@ const OrderRouter = (io) => {
    *       400: { description: No distributor assigned }
    *       404: { description: Order not found }
    */
-  router.post("/assign", authMiddleware, adminOnly, (req, res, next) => assignDistributor(io, req, res, next));
-  router.post("/unassign", authMiddleware, adminOnly, (req, res, next) => unassignDistributor(io, req, res, next));
+  router.post("/assign", authMiddleware, adminOnly, (req, res, next) =>
+    assignDistributor(io, req, res, next),
+  );
+  router.post("/unassign", authMiddleware, adminOnly, (req, res, next) =>
+    unassignDistributor(io, req, res, next),
+  );
 
   /**
    * @swagger
@@ -220,8 +236,12 @@ const OrderRouter = (io) => {
    *       400: { description: No driver is assigned }
    *       404: { description: Order not found }
    */
-  router.put("/assign-driver", authMiddleware, adminOnly, (req, res, next) => assignDriver(io, req, res, next));
-  router.put("/unassign-driver", authMiddleware, adminOnly, (req, res, next) => unassignDriver(io, req, res, next));
+  router.put("/assign-driver", authMiddleware, adminOnly, (req, res, next) =>
+    assignDriver(io, req, res, next),
+  );
+  router.put("/unassign-driver", authMiddleware, adminOnly, (req, res, next) =>
+    unassignDriver(io, req, res, next),
+  );
 
   /**
    * @swagger
@@ -245,7 +265,7 @@ const OrderRouter = (io) => {
    *       422: { description: Missing fields }
    */
   router.put("/update-pickup-location", (req, res, next) =>
-    updatePickupLocation(io, req, res, next)
+    updatePickupLocation(io, req, res, next),
   );
 
   /**
@@ -270,9 +290,8 @@ const OrderRouter = (io) => {
    *       404: { description: Order not found }
    */
   router.put("/update-pickup-details", (req, res, next) =>
-    updatePickupDetails(io, req, res, next)
+    updatePickupDetails(io, req, res, next),
   );
-
 
   /**
    * @swagger
@@ -297,7 +316,7 @@ const OrderRouter = (io) => {
    *       404: { description: Order not found }
    */
   router.put("/update-order-status", (req, res, next) =>
-    updateOrderStatusByMarketRep(io, req, res, next)
+    updateOrderStatusByMarketRep(io, req, res, next),
   );
 
   /**
@@ -322,7 +341,7 @@ const OrderRouter = (io) => {
    *       404: { description: Order not found }
    */
   router.put("/update-delivery-details", (req, res, next) =>
-    updateDeliveryDetails(io, req, res, next)
+    updateDeliveryDetails(io, req, res, next),
   );
 
   /**
@@ -410,7 +429,12 @@ const OrderRouter = (io) => {
    *       204: { description: No orders found }
    */
   router.get("/assigned/:orderID", getAssignedDistributor);
-  router.get("/assigned-distributor/:distributorID", authMiddleware, adminOnly, getAssignedOrderForDistributor);
+  router.get(
+    "/assigned-distributor/:distributorID",
+    authMiddleware,
+    adminOnly,
+    getAssignedOrderForDistributor,
+  );
   router.get("/distributor/:distributorID", getOrdersByDistributor);
 
   /**

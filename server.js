@@ -2,9 +2,7 @@ console.log("🔍 NODE VERSION:", process.version);
 console.log("🔍 NODE_ENV at boot:", process.env.NODE_ENV);
 
 require("dotenv").config({
-  path: process.env.NODE_ENV === "production"
-    ? ".env.production"
-    : ".env"
+  path: process.env.NODE_ENV === "production" ? ".env.production" : ".env",
 });
 
 const express = require("express");
@@ -40,7 +38,7 @@ app.use(
     verify: (req, res, buf) => {
       req.rawBody = buf;
     },
-  })
+  }),
 );
 app.use(express.urlencoded({ limit: "10mb", extended: true }));
 app.use(passport.initialize());
@@ -55,7 +53,7 @@ app.use(
   swaggerUi.setup(swaggerSpec, {
     explorer: true,
     customSiteTitle: "Nushopa API Docs",
-  })
+  }),
 );
 
 app.get("/health", (req, res) => {
@@ -94,7 +92,9 @@ io.on("connection", (socket) => {
       return;
     }
     socket.join(`marketrep_${distributorId}`);
-    console.log(`Distributor ${distributorId} joined room marketrep_${distributorId}`);
+    console.log(
+      `Distributor ${distributorId} joined room marketrep_${distributorId}`,
+    );
   });
 
   // New: customer joins their personal room — order.controller.js emits
@@ -187,7 +187,7 @@ io.on("connection", (socket) => {
       const chat = await Chat.findOneAndUpdate(
         { orderID },
         { $push: { messages: message } },
-        { new: true, upsert: true }
+        { new: true, upsert: true },
       );
 
       const savedMessage = chat.messages[chat.messages.length - 1];
@@ -211,6 +211,7 @@ const productRouter = require("./routes/product.router");
 const CartRouter = require("./routes/cart.route");
 const CategorieRouter = require("./routes/categorie.route");
 const PriceListRouter = require("./routes/pricelist.route");
+const ShippingZoneRouter = require("./routes/shippingZone.route");
 const CheckOutRouter = require("./routes/checkout.route");
 const OrderRouter = require("./routes/order.route");
 const ContactRouter = require("./routes/contact.route");
@@ -229,7 +230,8 @@ const IngredientRouter = require("./routes/ingredient.route");
 const ReferralRouter = require("./routes/referral.route");
 const StoryRouter = require("./routes/story.route");
 const sitemap = require("./controllers/sitemap.controller");
-
+const DepartmentRouter = require("./routes/department.route");
+const VendorRouter = require("./routes/vendor.route");
 
 app.use("/", CustomerRouter(io));
 // productRouter.js is now a factory (see routes/product.router.js) so
@@ -240,6 +242,7 @@ app.use("/category", CategorieRouter);
 app.use("/checkout", CheckOutRouter);
 app.use("/order", OrderRouter(io));
 app.use("/pricelist", PriceListRouter);
+app.use("/shipping-zones", ShippingZoneRouter);
 app.use("/contact", ContactRouter(io));
 app.use("/news", NewsLetterRouter(io));
 // FIX: notification.route.js's GET handlers no longer emit over sockets,
@@ -262,6 +265,8 @@ app.use("/store", StoreRouter(io));
 app.use("/ingredients", IngredientRouter());
 app.use("/referral", ReferralRouter);
 app.use("/stories", StoryRouter);
+app.use("/department", DepartmentRouter);
+app.use("/vendor", VendorRouter);
 app.get("/sitemap.xml", sitemap);
 
 // 404 fallback
@@ -273,7 +278,9 @@ if (require.main === module) {
   if (process.env.NODE_ENV === "production") {
     console.log("🔒 Running in PRODUCTION mode");
     if (!process.env.PORT) {
-      console.warn("⚠️  No PORT defined in .env.production — using default 3000");
+      console.warn(
+        "⚠️  No PORT defined in .env.production — using default 3000",
+      );
     }
   } else {
     console.log("🔧 Running in LOCAL/DEVELOPMENT mode");
@@ -283,7 +290,9 @@ if (require.main === module) {
     .then(() => {
       server.listen(PORT, () => {
         console.log(`Server running on port ${PORT}`);
-        console.log(`📄 Swagger docs available at http://localhost:${PORT}/api-docs`);
+        console.log(
+          `📄 Swagger docs available at http://localhost:${PORT}/api-docs`,
+        );
       });
     })
     .catch((error) => {

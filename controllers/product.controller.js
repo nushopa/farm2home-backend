@@ -1,4 +1,5 @@
 const Product = require("../models/Product");
+const { resolveDepartment, placeProduct } = require("../lib/department");
 const Cart = require("../models/Cart");
 const Advert = require("../models/Advert");
 const IngredientList = require("../models/IngredientList");
@@ -15,6 +16,13 @@ const isEmptyHtml = (html) =>
     .replace(/<[^>]*>/g, "")
     .replace(/&nbsp;/g, " ")
     .trim();
+
+function parseWeightInput(value) {
+  if (value === undefined || value === null || value === "") return { value: null };
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0) return { error: true };
+  return { value: parsed };
+}
 
 // Validates and normalises price options coming from the client.
 // Keeps each option's _id so carts and orders still point at the right one.
@@ -33,8 +41,11 @@ function sanitizePriceOptions(raw) {
       o?.units === undefined || o?.units === "" || o?.units === null
         ? 1
         : Number(o.units);
+    const parsedWeight = parseWeightInput(o?.weight_kg);
 
     if (!label) return { error: "Every price option needs a label." };
+    if (parsedWeight.error)
+      return { error: `Enter a valid weight in kg for "${label}".` };
     if (seen.has(label.toLowerCase()))
       return { error: `Duplicate price option "${label}".` };
     seen.add(label.toLowerCase());
@@ -50,6 +61,7 @@ function sanitizePriceOptions(raw) {
       cost_price,
       price,
       units,
+      ...(parsedWeight.value !== null ? { weight_kg: parsedWeight.value } : {}),
     });
   }
 
@@ -62,6 +74,8 @@ const cheapest = (opts) => opts.reduce((a, b) => (b.price < a.price ? b : a));
 const UPDATABLE_FIELDS = [
   "product_name",
   "product_brand_name",
+  "vendor_name",
+  "vendor_location",
   "product_image",
   "alt_image",
   "product_des",
@@ -71,6 +85,7 @@ const UPDATABLE_FIELDS = [
   "product_sub_cat",
   "product_sub_sub_cat",
   "product_total",
+  "weight_kg",
 ];
 
 // ---------- handlers ----------
@@ -78,8 +93,11 @@ const UPDATABLE_FIELDS = [
 module.exports.getAllProduct = async (req, res, next) => {
   try {
     const { q, search, page = 1, limit = 50 } = req.query;
-    const skip = (page - 1) * limit;
-    const filter = q ? { product_cat: q } : {};
+    // Capped at 500 because the current mobile app asks for 500.
+    const size = Math.min(Math.max(parseInt(limit) || 50, 1), 500);
+    const skip = (Math.max(parseInt(page) || 1, 1) - 1) * size;
+    const { filter: scope } = await resolveDepartment(req.query.department);
+    const filter = { ...scope, ...(q ? { product_cat: q } : {}) };
     // Server-side text search (used by the admin product pickers) so the
     // client never has to download the whole catalogue just to filter it.
     const term = String(search || "").trim().slice(0, 60);
@@ -96,7 +114,7 @@ module.exports.getAllProduct = async (req, res, next) => {
     const products = await Product.find(filter)
       .sort({ createdAt: -1 })
       .skip(skip)
-      .limit(parseInt(limit));
+      .limit(size);
 
     const totalItems = await Product.countDocuments(filter);
 
@@ -104,9 +122,10 @@ module.exports.getAllProduct = async (req, res, next) => {
       products,
       totalItems,
       currentPage: parseInt(page),
-      totalPages: Math.ceil(totalItems / limit),
+      totalPages: Math.ceil(totalItems / size),
     });
   } catch (error) {
+    if (error.status === 404) return res.status(404).send({ message: error.message });
     next(error);
   }
 };
@@ -128,6 +147,8 @@ module.exports.addProduct = async (io, req, res, next) => {
       product_total,
       product_name,
       product_brand_name,
+      vendor_name,
+      vendor_location,
       product_des,
       product_price,
       product_cat,
@@ -139,7 +160,13 @@ module.exports.addProduct = async (io, req, res, next) => {
       out_of_stock,
       is_disabled,
       price_options,
+      weight_kg,
     } = req.body;
+
+    const parsedWeight = parseWeightInput(weight_kg);
+    if (parsedWeight.error) {
+      return res.status(400).send({ message: "Enter a valid non-negative product weight in kg." });
+    }
 
     const { options, error: optionsError } = sanitizePriceOptions(price_options);
     if (optionsError) return res.status(400).send({ message: optionsError });
@@ -160,9 +187,14 @@ module.exports.addProduct = async (io, req, res, next) => {
     )
       return res.status(400).send({ message: "Field are required!" });
 
+    const placement = await placeProduct(req.body.department, product_cat);
+
     const newProduct = await Product.create({
+      ...placement,
       product_name,
       product_brand_name,
+      vendor_name,
+      vendor_location,
       product_image,
       alt_image,
       product_des,
@@ -173,6 +205,7 @@ module.exports.addProduct = async (io, req, res, next) => {
       product_sub_sub_cat,
       product_rate,
       product_total,
+      ...(parsedWeight.value !== null ? { weight_kg: parsedWeight.value } : {}),
       price_options: options,
       out_of_stock: out_of_stock ?? false,
       is_disabled: is_disabled ?? false,
@@ -242,6 +275,14 @@ module.exports.updateProduct = async (req, res, next) => {
       delete update.product_des;
     }
 
+    if (req.body.weight_kg !== undefined) {
+      const parsedWeight = parseWeightInput(req.body.weight_kg);
+      if (parsedWeight.error) {
+        return res.status(400).send({ message: "Enter a valid non-negative product weight in kg." });
+      }
+      update.weight_kg = parsedWeight.value;
+    }
+
     // price_options: [] clears all options; an array replaces them.
     if (price_options !== undefined) {
       const { options, error } = sanitizePriceOptions(price_options);
@@ -253,6 +294,11 @@ module.exports.updateProduct = async (req, res, next) => {
         update.product_price = base.price;
         update.product_cost_price = base.cost_price;
       }
+    }
+
+    if (update.product_cat !== undefined) {
+      const current = await Product.findById(id).select("departmentId");
+      Object.assign(update, await placeProduct(req.body.department, update.product_cat, current?.departmentId));
     }
 
     const updatedProduct = await Product.findByIdAndUpdate(

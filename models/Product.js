@@ -27,6 +27,13 @@ const PriceOptionSchema = new Schema({
       message: "units must be greater than 0",
     },
   },
+  // Optional shipping weight in kg for this pack size. Falls back to product.weight_kg
+  // and then to a kg value in the label (e.g. "10kg") before defaulting to 1kg.
+  weight_kg: {
+    type: Number,
+    min: 0,
+    default: undefined,
+  },
 });
 
 const ProductSchema = new Schema(
@@ -37,6 +44,17 @@ const ProductSchema = new Schema(
       trim: true,
     },
     product_brand_name: {
+      type: String,
+      required: false,
+      trim: true,
+    },
+    // Optional: shown on the storefront product card when filled in.
+    vendor_name: {
+      type: String,
+      required: false,
+      trim: true,
+    },
+    vendor_location: {
       type: String,
       required: false,
       trim: true,
@@ -62,6 +80,10 @@ const ProductSchema = new Schema(
       type: String,
       required: true,
     },
+    // Set by the department migration and on every new product.
+    departmentId: { type: Schema.Types.ObjectId, ref: "Department" },
+    categoryId: { type: Schema.Types.ObjectId, ref: "Categorie" },
+    vendorId: { type: Schema.Types.ObjectId, ref: "Vendor" },
     product_cat: {
       type: String,
       required: true,
@@ -76,6 +98,12 @@ const ProductSchema = new Schema(
     },
     alt_image: {
       type: Array,
+    },
+    // Optional default shipping weight in kg for this product.
+    weight_kg: {
+      type: Number,
+      min: 0,
+      default: undefined,
     },
     product_rate: {
       type: Number,
@@ -97,5 +125,8 @@ const ProductSchema = new Schema(
   },
   { timestamps: true },
 );
+
+ProductSchema.index({ departmentId: 1, createdAt: -1 });
+ProductSchema.index({ departmentId: 1, product_cat: 1, createdAt: -1 });
 
 module.exports = model("Product", ProductSchema);

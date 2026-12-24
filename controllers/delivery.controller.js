@@ -2,6 +2,11 @@ const axios = require("axios");
 const DeliveryQuote = require("../models/DeliveryQuote");
 const DeliveryProviderConfig = require("../models/DeliveryProviderConfig");
 const PriceList = require("../models/PriceList");
+const Cart = require("../models/Cart");
+const { priceOf } = require("../lib/pricing");
+const { addressCountry, DEFAULT_ORDER_COUNTRY } = require("../lib/orderClassification");
+const { findActiveShippingZone, shippingQuoteForZone } = require("../lib/shipping");
+const { countryName } = require("../lib/countries");
 const { getStoreStatus, sendStoreClosed } = require("../lib/util/storeStatus");
 
 const QUOTE_LIFETIME_MS = 15 * 60 * 1000;
@@ -107,6 +112,53 @@ async function getDeliveryOptions(req, res, next) {
   try {
     const store = await getStoreStatus();
     if (!store.is_open) return sendStoreClosed(res, store.message);
+
+    const country = addressCountry(address);
+    if (country !== DEFAULT_ORDER_COUNTRY) {
+      const zone = await findActiveShippingZone(country);
+      if (!zone) {
+        return res.status(422).send({
+          message: `Shipping is not available to ${countryName(country)} yet.`,
+        });
+      }
+
+      const cartItems = await Cart.find({ customer_id }).populate("product_id");
+      const lines = [];
+      for (const item of cartItems) {
+        if (!item.product_id || item.product_id.is_disabled) continue;
+        try {
+          const picked = priceOf(item.product_id, item.price_option_id);
+          lines.push({
+            product_quatity: item.product_quatity,
+            unit_price: picked.price,
+            units: picked.units,
+            weight_kg: picked.weightKg,
+            price_option_label: picked.label,
+          });
+        } catch {
+          // Skip lines whose size option no longer exists; checkout will flag them.
+        }
+      }
+
+      const shipping = shippingQuoteForZone(zone, lines);
+      const normalizedAddress = { ...address, city, country };
+      const standard = await createDeliveryQuote(
+        customer_id,
+        normalizedAddress,
+        "standard",
+        shipping.fee,
+      );
+      return res.status(200).send({
+        options: {
+          standard,
+          fast: {
+            available: false,
+            message: "Fast delivery is not available for export orders.",
+          },
+        },
+        shipping,
+      });
+    }
 
     const cityPrice = await PriceList.findOne({ city });
     if (!cityPrice || !Number.isFinite(cityPrice.estimatePrice)) {

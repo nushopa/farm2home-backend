@@ -1,6 +1,7 @@
 const Categorie = require("../models/Categorie");
 const Product = require("../models/Product");
 const categoryData = require("../data/category");
+const { resolveDepartment } = require("../lib/department");
 
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */
@@ -54,6 +55,8 @@ function toApi(doc) {
       subsubcategories: s.subsubcategories || [],
     })),
     isActive: doc.isActive !== false,
+    departmentId: doc.departmentId || null,
+    imageUrl: doc.imageUrl || null,
     sortOrder: doc.sortOrder || 0,
   };
 }
@@ -85,8 +88,9 @@ function ensureSeeded() {
   return seedPromise;
 }
 
-async function nameTaken(name, exceptId) {
-  const filter = { name: new RegExp(`^${escapeRegex(name)}$`, "i") };
+// Names only need to be unique inside one department.
+async function nameTaken(name, exceptId, scope = {}) {
+  const filter = { ...scope, name: new RegExp(`^${escapeRegex(name)}$`, "i") };
   if (exceptId) filter._id = { $ne: exceptId };
   return Boolean(await Categorie.exists(filter));
 }
@@ -99,9 +103,11 @@ async function nameTaken(name, exceptId) {
 module.exports.getCategories = async (req, res, next) => {
   try {
     await ensureSeeded();
-    const docs = await Categorie.find({ isActive: { $ne: false } }).sort(SORT);
+    const { filter } = await resolveDepartment(req.query?.department);
+    const docs = await Categorie.find({ ...filter, isActive: { $ne: false } }).sort(SORT);
     res.status(200).send({ agriculturalCategories: docs.map(toApi) });
   } catch (error) {
+    if (error.status === 404) return res.status(404).send({ message: error.message });
     next(error);
   }
 };
@@ -110,13 +116,20 @@ module.exports.getCategories = async (req, res, next) => {
 /* Admin                                                               */
 /* ------------------------------------------------------------------ */
 
-// Every category, including hidden ones.
+// Every category, including hidden ones. Pass ?department=<slug> to scope it.
 module.exports.getAllCategories = async (req, res, next) => {
   try {
     await ensureSeeded();
-    const docs = await Categorie.find().sort(SORT);
+    const scope = req.query?.department
+      ? (await resolveDepartment(req.query.department, { admin: true })).filter
+      : {};
+    const docs = await (scope.departmentId
+      ? Categorie.find(scope)
+      : Categorie.find()
+    ).sort(SORT);
     res.status(200).send({ agriculturalCategories: docs.map(toApi) });
   } catch (error) {
+    if (error.status === 404) return res.status(404).send({ message: error.message });
     next(error);
   }
 };
@@ -129,7 +142,8 @@ module.exports.addCategorie = async (req, res, next) => {
     if (!name) {
       return res.status(422).send({ message: "A category name is required." });
     }
-    if (await nameTaken(name)) {
+    const { filter: scope } = await resolveDepartment(req.body.department, { admin: true });
+    if (await nameTaken(name, undefined, scope)) {
       return res
         .status(409)
         .send({ message: `The category "${name}" already exists.` });
@@ -137,6 +151,7 @@ module.exports.addCategorie = async (req, res, next) => {
 
     const last = await Categorie.findOne().sort({ sortOrder: -1 });
     const data = await Categorie.create({
+      ...scope,
       name,
       subcategories: normalizeSubcategories(req.body.subcategories),
       isActive: req.body.isActive !== false,
@@ -147,6 +162,7 @@ module.exports.addCategorie = async (req, res, next) => {
     if (error?.code === 11000) {
       return res.status(409).send({ message: "That category already exists." });
     }
+    if (error.status === 404) return res.status(404).send({ message: error.message });
     next(error);
   }
 };
@@ -168,7 +184,8 @@ module.exports.updateCategorie = async (req, res, next) => {
           .status(422)
           .send({ message: "A category name is required." });
       }
-      if (await nameTaken(name, category._id)) {
+      const scope = category.departmentId ? { departmentId: category.departmentId } : {};
+      if (await nameTaken(name, category._id, scope)) {
         return res
           .status(409)
           .send({ message: `The category "${name}" already exists.` });
@@ -190,7 +207,10 @@ module.exports.updateCategorie = async (req, res, next) => {
     // Products reference their category by name, so keep them in step.
     if (category.name !== previousName) {
       await Product.updateMany(
-        { product_cat: previousName },
+        {
+          product_cat: previousName,
+          ...(category.departmentId ? { departmentId: category.departmentId } : {}),
+        },
         { $set: { product_cat: category.name } },
       );
     }
@@ -216,7 +236,10 @@ module.exports.removeCategorie = async (req, res, next) => {
       return res.status(404).send({ message: "Category not found." });
     }
 
-    const inUse = await Product.countDocuments({ product_cat: category.name });
+    const inUse = await Product.countDocuments({
+      product_cat: category.name,
+      ...(category.departmentId ? { departmentId: category.departmentId } : {}),
+    });
     if (inUse > 0) {
       return res.status(409).send({
         message:

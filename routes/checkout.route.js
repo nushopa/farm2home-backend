@@ -4,6 +4,7 @@ const {
   addressBook,
   addAdress,
   deleteAddress,
+  orderPreview,
 } = require("../controllers/checkout.controller");
 const {
   getDeliveryOptions,
@@ -54,6 +55,29 @@ checkOutRouter.post(
   authMiddleware,
   getDeliveryOptions,
 );
+
+/**
+ * @swagger
+ * /checkout/order-preview:
+ *   post:
+ *     summary: Preview how the cart will be classified and charged (local/bulk/export)
+ *     tags: [Checkout]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [address]
+ *             properties:
+ *               customer_id: { type: string }
+ *               address: { type: object }
+ *               is_bulk: { type: boolean }
+ *     responses:
+ *       200: { description: Order type, country, subtotal and service fee }
+ *       403: { description: Preview requested for another customer }
+ */
+checkOutRouter.post("/order-preview", authMiddleware, orderPreview);
 
 /**
  * @swagger

@@ -9,6 +9,7 @@ const CheckOutSchema = new mongoose.Schema(
     phone_number: { type: String, trim: true },
     state: { type: String, trim: true },
     city: { type: String, trim: true },
+    country: { type: String, trim: true, uppercase: true, default: "NG" },
     additional_phone_number: { type: String, trim: true },
     products: { type: Array },
     status: { type: String, default: "pending...." },

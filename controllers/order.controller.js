@@ -8,6 +8,11 @@ const crypto = require("crypto");
 const { sendOrderAssignedEmail } = require("../lib/sendAssignmentEmail");
 const { notifyAdminAction, notifyUser } = require("../lib/util/deliverNotification");
 const { notifyOrderPlaced } = require("../lib/util/notifyOrderPlaced");
+const {
+  ORDER_TYPES,
+  classifyOrder,
+  linesSubtotal,
+} = require("../lib/orderClassification");
 const Driver = require("../models/Driver");
 const {
   getStoreStatus,
@@ -76,6 +81,12 @@ async function addOrder(io, req, res, next) {
     }
 
     const deliveryCode = crypto.randomBytes(4).toString("hex").toUpperCase();
+    const classification = classifyOrder({
+      lines: products,
+      subtotal: linesSubtotal(products),
+      address,
+      is_bulk: req.body.is_bulk === true,
+    });
 
     const order = await Order.create({
       address,
@@ -83,6 +94,15 @@ async function addOrder(io, req, res, next) {
       ...(delivery_fee !== undefined
         ? { delivery_fee: Number(delivery_fee) }
         : {}),
+      ...(req.body.subtotal !== undefined
+        ? { subtotal: Number(req.body.subtotal) }
+        : {}),
+      ...(req.body.service_fee !== undefined
+        ? { service_fee: Number(req.body.service_fee) }
+        : {}),
+      order_type: classification.order_type,
+      is_bulk: classification.is_bulk,
+      country: classification.country,
       orderID,
       products,
       customer_id,
@@ -258,16 +278,20 @@ async function getAllOrders(req, res, next) {
         return res
           .status(401)
           .send({ message: "You are not authorized to access this route" });
-      const { page = 1, limit = 20 } = req.query;
+      const { page = 1, limit = 20, order_type, is_bulk } = req.query;
       const skip = (page - 1) * limit;
 
-      const orders = await Order.find()
+      const filter = {};
+      if (ORDER_TYPES.includes(order_type)) filter.order_type = order_type;
+      if (is_bulk === "true") filter.is_bulk = true;
+
+      const orders = await Order.find(filter)
         .populate("customer_id")
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(parseInt(limit));
 
-      const totalItems = await Order.countDocuments();
+      const totalItems = await Order.countDocuments(filter);
 
       return res.status(200).send({
         orders,
@@ -279,6 +303,52 @@ async function getAllOrders(req, res, next) {
   } catch (error) {
     console.error(error);
     res.status(500).send({ message: "Error retrieving all orders." });
+  }
+}
+
+async function updateOrderClassification(req, res) {
+  const { orderID, order_type, is_bulk } = req.body;
+
+  if (!orderID) {
+    return res.status(422).send({ message: "Order ID is required." });
+  }
+  if (order_type !== undefined && !ORDER_TYPES.includes(order_type)) {
+    return res.status(422).send({
+      message: `order_type must be one of: ${ORDER_TYPES.join(", ")}.`,
+    });
+  }
+  if (is_bulk !== undefined && typeof is_bulk !== "boolean") {
+    return res.status(422).send({ message: "is_bulk must be true or false." });
+  }
+
+  try {
+    const order = await Order.findOne({ orderID });
+    if (!order) {
+      return res.status(404).send({ message: "Order not found." });
+    }
+
+    if (order_type !== undefined) {
+      order.order_type = order_type;
+      if (order_type === "bulk") order.is_bulk = true;
+      else if (order_type === "local") order.is_bulk = false;
+    }
+    if (is_bulk !== undefined) {
+      order.is_bulk = is_bulk;
+      // Keep order_type consistent with the bulk flag when it was the reason.
+      if (is_bulk && order.order_type === "local") order.order_type = "bulk";
+      if (!is_bulk && order.order_type === "bulk") order.order_type = "local";
+    }
+
+    await order.save();
+    return res.status(200).send({
+      message: "Order classification updated.",
+      order,
+    });
+  } catch (error) {
+    console.error(error);
+    return res
+      .status(500)
+      .send({ message: "Error updating order classification." });
   }
 }
 
@@ -397,4 +467,5 @@ module.exports = {
   getOrdersByOrderId,
   getOrdersByCustomer,
   signOrder,
+  updateOrderClassification,
 };

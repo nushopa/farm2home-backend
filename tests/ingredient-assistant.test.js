@@ -1,8 +1,12 @@
 jest.mock("axios", () => ({ post: jest.fn() }));
 jest.mock("../models/Product", () => ({ find: jest.fn() }));
+jest.mock("../models/Department", () => ({ find: jest.fn() }));
+jest.mock("../models/Categorie", () => ({ find: jest.fn() }));
 
 const axios = require("axios");
 const Product = require("../models/Product");
+const Department = require("../models/Department");
+const Categorie = require("../models/Categorie");
 const {
   runAssistant,
   sanitizeMessages,
@@ -27,6 +31,7 @@ const product = (id, over = {}) => ({
 // Product.find(...).select(...).limit(...).lean()  and  .find(...).select(...).lean()
 const chain = (value) => {
   const c = {
+    sort: jest.fn(() => c),
     select: jest.fn(() => c),
     limit: jest.fn(() => c),
     lean: jest.fn().mockResolvedValue(value),
@@ -43,6 +48,8 @@ const text = (t) => reply([{ text: t }]);
 beforeEach(() => {
   jest.clearAllMocks();
   process.env.GEMINI_API_KEY = "test-key";
+  Department.find.mockReturnValue(chain([]));
+  Categorie.find.mockReturnValue(chain([]));
 });
 
 describe("sanitizeMessages", () => {
@@ -231,6 +238,44 @@ describe("runAssistant", () => {
 
   it("400s on an empty conversation", async () => {
     await expect(runAssistant([])).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("includes live departments and their categories in the system prompt", async () => {
+    const D = "64b0000000000000000000d1";
+    Department.find.mockReturnValue(chain([{ _id: D, name: "Pharmacy", slug: "pharmacy" }]));
+    Categorie.find.mockReturnValue(chain([{ name: "Pain Relief", departmentId: D }]));
+    axios.post.mockResolvedValueOnce(text("We have Pharmacy."));
+    const out = await runAssistant([{ role: "user", content: "what departments do you have?" }]);
+    expect(out).toEqual({ reply: "We have Pharmacy.", proposal: null });
+    const prompt = axios.post.mock.calls[0][1].systemInstruction.parts[0].text;
+    expect(prompt).toContain("Pharmacy (slug: pharmacy)");
+    expect(prompt).toContain("Pain Relief");
+  });
+
+  it("scopes search_products to a department and reports each product's department", async () => {
+    const D = "64b0000000000000000000d1";
+    Department.find.mockReturnValue(chain([{ _id: D, name: "Pharmacy", slug: "pharmacy" }]));
+    axios.post
+      .mockResolvedValueOnce(
+        toolUse("search_products", { queries: ["paracetamol"], department: "pharmacy" }),
+      )
+      .mockResolvedValueOnce(text("Yes, we have it."));
+    Product.find.mockReturnValue(chain([product(A, { departmentId: D })]));
+    const out = await runAssistant([{ role: "user", content: "paracetamol in pharmacy?" }]);
+    expect(out.reply).toBe("Yes, we have it.");
+    expect(Product.find.mock.calls[0][0].departmentId).toBe(D);
+    const second = axios.post.mock.calls[1][1].contents;
+    const sent = second[second.length - 1].parts[0].functionResponse.response.result;
+    expect(sent.paracetamol[0]).toMatchObject({ product_id: A, department: "Pharmacy" });
+  });
+
+  it("returns no products for an unknown department instead of searching everything", async () => {
+    const D = "64b0000000000000000000d1";
+    const res = await searchProducts(["rice"], {
+      department: "nope",
+      departments: [{ _id: D, name: "Pharmacy", slug: "pharmacy" }],
+    });
+    expect(res).toEqual({ rice: [] });
   });
 
   it("stops after a bounded number of tool rounds", async () => {

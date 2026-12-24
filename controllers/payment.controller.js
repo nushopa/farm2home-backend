@@ -3,19 +3,27 @@ const crypto = require("crypto");
 const axios = require("axios");
 const Order = require("../models/Order");
 const PendingOrder = require("../models/PendingOrder");
+const Product = require("../models/Product");
+const { priceOf } = require("../lib/pricing");
+const {
+  findActiveShippingZone,
+  shippingQuoteForZone,
+  totalWeightKg,
+  lineWeightKg,
+} = require("../lib/shipping");
+const { countryName } = require("../lib/countries");
 const Cart = require("../models/Cart");
 const PriceList = require("../models/PriceList");
 const DeliveryQuote = require("../models/DeliveryQuote");
 const { notifyOrderPlaced } = require("../lib/util/notifyOrderPlaced");
-const { MIN_ORDER_SUBTOTAL } = require("../constant/orderRules");
+const { MIN_ORDER_SUBTOTAL, SERVICE_CHARGE_RATE } = require("../constant/orderRules");
+const { classifyOrder, linesSubtotal } = require("../lib/orderClassification");
 const { assertStoreOpen } = require("../lib/util/storeStatus");
 
 const SQUAD_SECRET_KEY = (process.env.SQUAD_SECRET_KEY || "").trim();
 const SQUAD_BASE_URL = (process.env.SQUAD_BASE_URL || "")
   .trim()
   .replace(/\/+$/, "");
-
-const SERVICE_CHARGE_RATE = 0.15;
 
 const FRONTEND_URL = (process.env.F_URL || "").trim().replace(/\/+$/, "");
 const MOBILE_APP_SCHEME = (process.env.MOBILE_APP_SCHEME || "").trim();
@@ -102,7 +110,12 @@ function validationError(message, status = 422) {
 /* Pending order                                                       */
 /* ------------------------------------------------------------------ */
 
-async function buildPendingOrder(customer_id, address, delivery_quote_id) {
+async function buildPendingOrder(
+  customer_id,
+  address,
+  delivery_quote_id,
+  options = {},
+) {
   // Market closed by an admin: no new payment may be started.
   // (Payments already in flight are still fulfilled in fulfillOrder — the
   // customer has paid, so that path deliberately skips this check.)
@@ -110,7 +123,7 @@ async function buildPendingOrder(customer_id, address, delivery_quote_id) {
 
   let orderAddress = address;
   let deliveryMode = "standard";
-  let deliveryFee;
+  let quotedDeliveryFee;
 
   if (delivery_quote_id) {
     const quote = await DeliveryQuote.findOne({
@@ -125,22 +138,7 @@ async function buildPendingOrder(customer_id, address, delivery_quote_id) {
     }
     orderAddress = quote.address;
     deliveryMode = quote.delivery_mode;
-    deliveryFee = quote.delivery_fee;
-  } else {
-    const city = typeof address?.city === "string" ? address.city.trim() : "";
-    if (!city) {
-      throw validationError("A delivery city is required.");
-    }
-
-    const deliveryPrice = await PriceList.findOne({ city });
-    if (
-      !deliveryPrice ||
-      !Number.isFinite(deliveryPrice.estimatePrice) ||
-      deliveryPrice.estimatePrice < 0
-    ) {
-      throw validationError("Delivery is not available in the selected city.");
-    }
-    deliveryFee = deliveryPrice.estimatePrice;
+    quotedDeliveryFee = quote.delivery_fee;
   }
 
   const cartItems = await Cart.find({ customer_id }).populate("product_id");
@@ -166,10 +164,60 @@ async function buildPendingOrder(customer_id, address, delivery_quote_id) {
     );
   }
 
-  const subtotal = cartItems.reduce(
-    (sum, item) => sum + item.product_id.product_price * item.product_quatity,
-    0,
-  );
+  // Charge the size the customer picked, not the product's cheapest price.
+  const lines = cartItems.map((item) => {
+    const picked = priceOf(item.product_id, item.price_option_id);
+    return {
+      product_id: item.product_id._id,
+      product_quatity: item.product_quatity,
+      product_name: item.product_id.product_name,
+      unit_price: picked.price,
+      units: picked.units,
+      weight_kg: picked.weightKg,
+      line_weight_kg: picked.weightKg * (Number(item.product_quatity) || 0),
+      price_option_id: picked.optionId,
+      price_option_label: picked.label,
+    };
+  });
+  const subtotal = lines.reduce((sum, l) => sum + l.unit_price * l.product_quatity, 0);
+  const classification = classifyOrder({
+    lines,
+    subtotal,
+    address: orderAddress,
+    is_bulk: options.is_bulk,
+  });
+
+  let deliveryFee = Number(quotedDeliveryFee);
+  if (!Number.isFinite(deliveryFee)) {
+    if (classification.order_type === "export") {
+      const zone = await findActiveShippingZone(classification.country);
+      if (!zone) {
+        throw validationError(
+          `Shipping is not available to ${countryName(classification.country)} yet.`,
+        );
+      }
+      deliveryFee = shippingQuoteForZone(zone, lines).fee;
+    } else {
+      const city = typeof orderAddress?.city === "string" ? orderAddress.city.trim() : "";
+      if (!city) {
+        throw validationError("A delivery city is required.");
+      }
+
+      const deliveryPrice = await PriceList.findOne({ city });
+      if (
+        !deliveryPrice ||
+        !Number.isFinite(deliveryPrice.estimatePrice) ||
+        deliveryPrice.estimatePrice < 0
+      ) {
+        throw validationError("Delivery is not available in the selected city.");
+      }
+      deliveryFee = deliveryPrice.estimatePrice;
+    }
+  }
+
+  if (!Number.isFinite(deliveryFee) || deliveryFee < 0) {
+    throw validationError("Could not calculate the delivery fee.");
+  }
 
   const subservice = Math.round(subtotal * SERVICE_CHARGE_RATE);
   if (subtotal < MIN_ORDER_SUBTOTAL) {
@@ -180,7 +228,7 @@ async function buildPendingOrder(customer_id, address, delivery_quote_id) {
         `please add \u20A6${shortBy.toLocaleString("en-NG")} more to continue.`,
     );
   }
-  
+
   const amount = Math.round(subtotal + deliveryFee + subservice);
 
   if (!Number.isFinite(amount) || amount <= 0) {
@@ -198,12 +246,13 @@ async function buildPendingOrder(customer_id, address, delivery_quote_id) {
     address: orderAddress,
     delivery_mode: deliveryMode,
     delivery_fee: deliveryFee,
-    products: cartItems.map((item) => ({
-      product_id: item.product_id._id,
-      product_quatity: item.product_quatity,
-      product_name: item.product_id.product_name,
-      unit_price: item.product_id.product_price,
-    })),
+    total_weight_kg: totalWeightKg(lines),
+    subtotal,
+    service_fee: subservice,
+    order_type: classification.order_type,
+    is_bulk: classification.is_bulk,
+    country: classification.country,
+    products: lines,
     amount,
     status: "pending",
   });
@@ -222,6 +271,7 @@ async function initializeTransaction(req, res) {
     delivery_quote_id,
     platform,
     callback_url,
+    is_bulk,
   } = req.body;
 
   if (!req.userId || !req.customer) {
@@ -257,7 +307,9 @@ async function initializeTransaction(req, res) {
   let squadPayload = null;
 
   try {
-    pending = await buildPendingOrder(customerId, address, delivery_quote_id);
+    pending = await buildPendingOrder(customerId, address, delivery_quote_id, {
+      is_bulk: is_bulk === true || is_bulk === "true",
+    });
     const reference = pending._id.toString();
 
     squadPayload = {
@@ -298,6 +350,9 @@ async function initializeTransaction(req, res) {
     return res.status(200).send({
       reference,
       amount: pending.amount,
+      order_type: pending.order_type,
+      is_bulk: pending.is_bulk,
+      country: pending.country,
       checkout_url: data.checkout_url,
     });
   } catch (error) {
@@ -427,6 +482,29 @@ async function markPendingFailed(reference) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Stock                                                               */
+/* ------------------------------------------------------------------ */
+
+// Runs once per paid order: only the caller that claimed the pending order
+// reaches it. The customer has already paid, so a failure is logged, not thrown.
+async function deductStock(lines = [], reference) {
+  for (const line of lines) {
+    const units = line.product_quatity * (line.units ?? 1);
+    try {
+      const result = await Product.updateOne(
+        { _id: line.product_id, product_total: { $gte: units } },
+        { $inc: { product_total: -units } },
+      );
+      if (!result.modifiedCount) {
+        console.error(`[stock] Short on paid order ${reference}: ${line.product_name}`);
+      }
+    } catch (error) {
+      console.error(`[stock] Update failed on paid order ${reference}:`, error);
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* Fulfilment                                                          */
 /* ------------------------------------------------------------------ */
 
@@ -470,11 +548,41 @@ async function fulfillOrder(reference, verifiedAmountKobo, status) {
 
   const deliveryCode = crypto.randomBytes(4).toString("hex").toUpperCase();
 
+  // Older pending orders predate the stored classification, so derive it
+  // again when it is missing.
+  const pendingSubtotal = Number.isFinite(Number(pending.subtotal))
+    ? Number(pending.subtotal)
+    : linesSubtotal(pending.products);
+  const pendingDeliveryFee = Number(pending.delivery_fee) || 0;
+  const pendingServiceFee = Number.isFinite(Number(pending.service_fee))
+    ? Number(pending.service_fee)
+    : Math.max(
+        (Number(pending.amount) || 0) - pendingSubtotal - pendingDeliveryFee,
+        0,
+      );
+  const classification = classifyOrder({
+    lines: pending.products,
+    subtotal: pendingSubtotal,
+    address: pending.address,
+    is_bulk: pending.is_bulk === true,
+  });
+
   const order = await Order.create({
     orderID: reference,
     address: pending.address,
     delivery_mode: pending.delivery_mode,
     delivery_fee: pending.delivery_fee,
+    total_weight_kg: Number.isFinite(Number(pending.total_weight_kg))
+      ? Number(pending.total_weight_kg)
+      : totalWeightKg(pending.products),
+    subtotal: pendingSubtotal,
+    service_fee: pendingServiceFee,
+    order_type: pending.order_type || classification.order_type,
+    is_bulk:
+      typeof pending.is_bulk === "boolean"
+        ? pending.is_bulk
+        : classification.is_bulk,
+    country: pending.country || classification.country,
     products: pending.products,
     customer_id: pending.customer_id,
     amount_paid: pending.amount,
@@ -483,6 +591,7 @@ async function fulfillOrder(reference, verifiedAmountKobo, status) {
 
   pending.status = "fulfilled";
   await pending.save();
+  await deductStock(pending.products, reference);
   await Cart.deleteMany({ customer_id: pending.customer_id });
   try {
     await notifyOrderPlaced(null, order);
