@@ -224,6 +224,65 @@ module.exports.updateCategorie = async (req, res, next) => {
   }
 };
 
+// Admin-only: saves the order categories appear in for customers. Accepts the
+// full ordered id list for a department; any omitted categories keep their
+// relative order after the supplied ones.
+module.exports.reorderCategories = async (req, res, next) => {
+  try {
+    await ensureSeeded();
+    const rawIds = req.body?.ids;
+    const ids = Array.isArray(rawIds) ? rawIds.map((id) => String(id)) : null;
+    if (!ids || ids.length === 0) {
+      return res.status(422).send({ message: "Category ids are required." });
+    }
+    if (new Set(ids).size !== ids.length) {
+      return res.status(422).send({ message: "Category ids must be unique." });
+    }
+    if (ids.some((id) => !/^[0-9a-fA-F]{24}$/.test(id))) {
+      return res.status(422).send({ message: "One or more category ids are invalid." });
+    }
+
+    const departmentSlug = req.query?.department || req.body?.department;
+    const { filter: scope } = departmentSlug
+      ? await resolveDepartment(departmentSlug, { admin: true })
+      : { filter: {} };
+    const docs = await Categorie.find(scope).sort(SORT);
+    const byId = new Map(docs.map((doc) => [String(doc._id), doc]));
+    if (ids.some((id) => !byId.has(id))) {
+      return res.status(422).send({
+        message: "One or more categories do not belong to this department.",
+      });
+    }
+
+    const supplied = new Set(ids);
+    const ordered = [
+      ...ids.map((id) => byId.get(id)),
+      ...docs.filter((doc) => !supplied.has(String(doc._id))),
+    ];
+
+    await Categorie.bulkWrite(
+      ordered.map((doc, index) => ({
+        updateOne: {
+          filter: { _id: doc._id },
+          update: { $set: { sortOrder: index } },
+        },
+      })),
+    );
+
+    res.status(200).send({
+      agriculturalCategories: ordered.map((doc, index) =>
+        toApi({
+          ...(typeof doc.toObject === "function" ? doc.toObject() : doc),
+          sortOrder: index,
+        }),
+      ),
+    });
+  } catch (error) {
+    if (error.status === 404) return res.status(404).send({ message: error.message });
+    next(error);
+  }
+};
+
 module.exports.removeCategorie = async (req, res, next) => {
   try {
     // Supports DELETE /delete/:id and the original DELETE /delete { id }.

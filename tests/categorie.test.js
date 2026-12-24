@@ -4,6 +4,7 @@ jest.mock("../models/Categorie", () => ({
   findById: jest.fn(),
   exists: jest.fn(),
   create: jest.fn(),
+  bulkWrite: jest.fn(),
   insertMany: jest.fn(),
   estimatedDocumentCount: jest.fn(),
 }));
@@ -180,6 +181,83 @@ describe("category controller", () => {
       { product_cat: "Nuts" },
       { $set: { product_cat: "Nuts & Seeds" } }
     );
+  });
+
+  it("saves a new category order and normalizes sortOrder", async () => {
+    const a = { _id: "64a000000000000000000001", name: "Fruits", subcategories: [], isActive: true };
+    const b = { _id: "64a000000000000000000002", name: "Vegetables", subcategories: [], isActive: true };
+    const c = { _id: "64a000000000000000000003", name: "Nuts", subcategories: [], isActive: true };
+    Categorie.find.mockReturnValue(sortable([a, b, c]));
+    Categorie.bulkWrite.mockResolvedValue({});
+    const res = mockRes();
+
+    await controller.reorderCategories(
+      { body: { ids: [b._id, a._id, c._id] } },
+      res,
+      jest.fn()
+    );
+
+    expect(Categorie.bulkWrite).toHaveBeenCalledWith([
+      { updateOne: { filter: { _id: b._id }, update: { $set: { sortOrder: 0 } } } },
+      { updateOne: { filter: { _id: a._id }, update: { $set: { sortOrder: 1 } } } },
+      { updateOne: { filter: { _id: c._id }, update: { $set: { sortOrder: 2 } } } },
+    ]);
+    const saved = res.send.mock.calls[0][0].agriculturalCategories;
+    expect(saved.map((item) => item.category)).toEqual([
+      "Vegetables",
+      "Fruits",
+      "Nuts",
+    ]);
+    expect(saved.map((item) => item.sortOrder)).toEqual([0, 1, 2]);
+  });
+
+  it("keeps omitted categories after the supplied order", async () => {
+    const a = { _id: "64a000000000000000000001", name: "Fruits", subcategories: [], isActive: true };
+    const b = { _id: "64a000000000000000000002", name: "Vegetables", subcategories: [], isActive: true };
+    const c = { _id: "64a000000000000000000003", name: "Nuts", subcategories: [], isActive: true };
+    Categorie.find.mockReturnValue(sortable([a, b, c]));
+    Categorie.bulkWrite.mockResolvedValue({});
+    const res = mockRes();
+
+    await controller.reorderCategories({ body: { ids: [c._id] } }, res, jest.fn());
+
+    expect(
+      res.send.mock.calls[0][0].agriculturalCategories.map((item) => item.category)
+    ).toEqual(["Nuts", "Fruits", "Vegetables"]);
+  });
+
+  it("rejects ids from another department when reordering", async () => {
+    const Department = require("../models/Department");
+    Department.findOne.mockResolvedValueOnce({ _id: "d1", slug: "pharmacy" });
+    const a = { _id: "64a000000000000000000001", name: "Fruits", subcategories: [], isActive: true };
+    Categorie.find.mockReturnValue(sortable([a]));
+    const res = mockRes();
+
+    await controller.reorderCategories(
+      {
+        body: {
+          department: "pharmacy",
+          ids: ["64a000000000000000000099"],
+        },
+      },
+      res,
+      jest.fn()
+    );
+
+    expect(Categorie.find).toHaveBeenCalledWith({ departmentId: "d1" });
+    expect(res.status).toHaveBeenCalledWith(422);
+    expect(Categorie.bulkWrite).not.toHaveBeenCalled();
+  });
+
+  it("rejects an empty or malformed reorder request", async () => {
+    const res = mockRes();
+    await controller.reorderCategories({ body: { ids: [] } }, res, jest.fn());
+    expect(res.status).toHaveBeenCalledWith(422);
+
+    const res2 = mockRes();
+    await controller.reorderCategories({ body: { ids: ["not-an-id"] } }, res2, jest.fn());
+    expect(res2.status).toHaveBeenCalledWith(422);
+    expect(Categorie.bulkWrite).not.toHaveBeenCalled();
   });
 
   it("refuses to delete a category that still has products", async () => {

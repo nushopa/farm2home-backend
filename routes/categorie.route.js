@@ -5,6 +5,7 @@ const {
   removeCategorie,
   getCategories,
   getAllCategories,
+  reorderCategories,
 } = require("../controllers/categorie.controller");
 const { authMiddleware } = require("../middleware/authMiddleware");
 const requireRole = require("../middleware/requireRole");
@@ -84,6 +85,29 @@ CategorieRouter.delete("/delete/:id", ...adminOnly, removeCategorie);
  *       200: { description: All categories }
  */
 CategorieRouter.get("/admin/all", ...adminOnly, getAllCategories);
+
+/**
+ * @swagger
+ * /category/reorder:
+ *   put:
+ *     summary: Admin - save the order categories appear to customers
+ *     tags: [Categories]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [ids]
+ *             properties:
+ *               department: { type: string }
+ *               ids:
+ *                 type: array
+ *                 items: { type: string }
+ *     responses:
+ *       200: { description: Categories reordered }
+ */
+CategorieRouter.put("/reorder", ...adminOnly, reorderCategories);
 
 /**
  * @swagger
