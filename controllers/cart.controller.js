@@ -85,11 +85,17 @@ module.exports.addToCart = async (req, res, next) => {
   }
 };
 
+// Only the product fields the cart UI needs; avoids sending HTML descriptions
+// and alternate images on every cart fetch.
+const CART_PRODUCT_FIELDS =
+  "product_name product_price product_image product_des product_cat " +
+  "is_disabled out_of_stock vendor_name vendor_location price_options";
+
 module.exports.getSingleCart = async (req, res, next) => {
   try {
     const { id } = req.params; // customer_id
     const cart = await Cart.find({ customer_id: id })
-      .populate("product_id")
+      .populate("product_id", CART_PRODUCT_FIELDS)
       .sort({ createdAt: 1 });
 
     // Rows whose product was deleted would crash the frontend.

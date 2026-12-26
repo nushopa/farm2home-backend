@@ -90,38 +90,60 @@ const UPDATABLE_FIELDS = [
 
 // ---------- handlers ----------
 
+// List views (home, market, search, related products) never render the HTML
+// description or alternate images, so mobile/admin lists can ask for a lighter
+// projection. Detail requests still return the full document.
+const LIST_SUMMARY_FIELDS =
+  "_id product_name product_brand_name product_price product_image product_cat " +
+  "product_sub_cat product_sub_sub_cat price_options vendor_name vendor_location " +
+  "out_of_stock is_disabled createdAt updatedAt";
+
 module.exports.getAllProduct = async (req, res, next) => {
   try {
-    const { q, search, page = 1, limit = 50 } = req.query;
-    // Capped at 500 because the current mobile app asks for 500.
-    const size = Math.min(Math.max(parseInt(limit) || 50, 1), 500);
-    const skip = (Math.max(parseInt(page) || 1, 1) - 1) * size;
+    const { q, search, summary } = req.query;
+    const currentPage = Math.max(parseInt(req.query.page) || 1, 1);
+    // Capped at 500 to protect the database from huge list requests.
+    const size = Math.min(Math.max(parseInt(req.query.limit) || 50, 1), 500);
+    const skip = (currentPage - 1) * size;
     const { filter: scope } = await resolveDepartment(req.query.department);
     const filter = { ...scope, ...(q ? { product_cat: q } : {}) };
-    // Server-side text search (used by the admin product pickers) so the
-    // client never has to download the whole catalogue just to filter it.
+    // Server-side text search so mobile does not download the whole catalogue
+    // just to filter it client-side.
     const term = String(search || "").trim().slice(0, 60);
     if (term) {
-      const rx = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-      filter.$or = [
-        { product_name: rx },
-        { product_brand_name: rx },
-        { product_cat: rx },
-        { product_sub_cat: rx },
-      ];
+      const terms = term.split(/\s+/).filter(Boolean).slice(0, 6);
+      const clauses = terms.map((word) => {
+        const rx = new RegExp(word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+        return [
+          { product_name: rx },
+          { product_brand_name: rx },
+          { product_cat: rx },
+          { product_sub_cat: rx },
+        ];
+      });
+      if (clauses.length === 1) {
+        filter.$or = clauses[0];
+      } else if (clauses.length > 1) {
+        filter.$and = clauses.map((or) => ({ $or: or }));
+      }
     }
 
-    const products = await Product.find(filter)
+    const wantSummary = summary === "1" || summary === "true" || summary === "lite";
+    let productQuery = Product.find(filter)
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(size);
+    if (wantSummary) productQuery = productQuery.select(LIST_SUMMARY_FIELDS);
 
-    const totalItems = await Product.countDocuments(filter);
+    const [products, totalItems] = await Promise.all([
+      productQuery,
+      Product.countDocuments(filter),
+    ]);
 
     return res.status(200).send({
       products,
       totalItems,
-      currentPage: parseInt(page),
+      currentPage,
       totalPages: Math.ceil(totalItems / size),
     });
   } catch (error) {
