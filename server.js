@@ -232,6 +232,7 @@ const StoryRouter = require("./routes/story.route");
 const sitemap = require("./controllers/sitemap.controller");
 const DepartmentRouter = require("./routes/department.route");
 const VendorRouter = require("./routes/vendor.route");
+const AppRouter = require("./routes/app.route");
 
 app.use("/", CustomerRouter(io));
 // productRouter.js is now a factory (see routes/product.router.js) so
@@ -267,6 +268,8 @@ app.use("/referral", ReferralRouter);
 app.use("/stories", StoryRouter);
 app.use("/department", DepartmentRouter);
 app.use("/vendor", VendorRouter);
+// Mobile app update policy (public GET, admin-only PATCH).
+app.use("/app", AppRouter());
 app.get("/sitemap.xml", sitemap);
 
 // 404 fallback
