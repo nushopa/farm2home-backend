@@ -17,6 +17,9 @@ jest.mock("../lib/util/notifyOrderPlaced", () => ({
 jest.mock("../lib/referral", () => ({
   recordQualifiedOrder: jest.fn().mockResolvedValue(),
 }));
+jest.mock("../models/AnalyticsEvent", () => ({
+  create: jest.fn().mockResolvedValue({}),
+}));
 
 process.env.SQUAD_SECRET_KEY = "sandbox_sk_test";
 process.env.SQUAD_BASE_URL = "https://sandbox-api-d.squadco.com";

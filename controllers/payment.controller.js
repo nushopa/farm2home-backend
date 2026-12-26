@@ -16,6 +16,7 @@ const Cart = require("../models/Cart");
 const PriceList = require("../models/PriceList");
 const DeliveryQuote = require("../models/DeliveryQuote");
 const { notifyOrderPlaced } = require("../lib/util/notifyOrderPlaced");
+const { recordOrderPlacedAnalytics } = require("../lib/util/analytics");
 const { MIN_ORDER_SUBTOTAL, SERVICE_CHARGE_RATE } = require("../constant/orderRules");
 const { classifyOrder, linesSubtotal } = require("../lib/orderClassification");
 const { assertStoreOpen } = require("../lib/util/storeStatus");
@@ -605,6 +606,13 @@ async function fulfillOrder(reference, verifiedAmountKobo, status) {
     await recordQualifiedOrder(order, null);
   } catch (error) {
     console.error("Failed to record referral qualification:", error);
+  }
+
+  // Analytics must never block or fail a paid order.
+  try {
+    await recordOrderPlacedAnalytics(order);
+  } catch (error) {
+    console.error("Failed to record order analytics:", error);
   }
 
   return order;

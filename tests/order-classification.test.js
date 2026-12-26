@@ -18,6 +18,9 @@ jest.mock("../lib/util/notifyOrderPlaced", () => ({
 jest.mock("../lib/referral", () => ({
   recordQualifiedOrder: jest.fn().mockResolvedValue(),
 }));
+jest.mock("../models/AnalyticsEvent", () => ({
+  create: jest.fn().mockResolvedValue({}),
+}));
 
 jest.mock("../models/Order", () => ({
   findOne: jest.fn(),

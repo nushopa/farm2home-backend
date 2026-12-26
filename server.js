@@ -233,6 +233,8 @@ const sitemap = require("./controllers/sitemap.controller");
 const DepartmentRouter = require("./routes/department.route");
 const VendorRouter = require("./routes/vendor.route");
 const AppRouter = require("./routes/app.route");
+const AnalyticsRouter = require("./routes/analytics.route");
+const SupportErrorRouter = require("./routes/supportError.route");
 
 app.use("/", CustomerRouter(io));
 // productRouter.js is now a factory (see routes/product.router.js) so
@@ -270,6 +272,9 @@ app.use("/department", DepartmentRouter);
 app.use("/vendor", VendorRouter);
 // Mobile app update policy (public GET, admin-only PATCH).
 app.use("/app", AppRouter());
+// App visit analytics + cart abandonment / reminder pushes.
+app.use("/analytics", AnalyticsRouter(io));
+app.use("/support", SupportErrorRouter());
 app.get("/sitemap.xml", sitemap);
 
 // 404 fallback

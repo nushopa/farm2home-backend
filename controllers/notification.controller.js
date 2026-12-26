@@ -33,7 +33,13 @@ const customerNotificationFilter = (customerId) => ({
           $or: [
             {
               category: {
-                $in: ["order_placed", "market_rep_assigned", "rider_assigned"],
+                $in: [
+                  "order_placed",
+                  "market_rep_assigned",
+                  "rider_assigned",
+                  "cart_reminder",
+                  "checkout_reminder",
+                ],
               },
             },
             { category: "onboarding", "metadata.userType": "customer" },
@@ -394,4 +400,5 @@ module.exports = {
   emitCustomerNotification,
   emitBroadcastNotification,
   verifyMarketRep,
+  customerNotificationFilter,
 };
